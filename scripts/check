@@ -8,3 +8,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo run --locked --quiet -- --help >/dev/null
 env -u DISPLAY -u WAYLAND_DISPLAY cargo run --locked --quiet --example headless_check
 env -u DISPLAY -u WAYLAND_DISPLAY cargo run --locked --quiet --example attention_check
+# Reject host-display live enumeration before opening a GPUI window.
+if env -u WAYLAND_SOCKET WAYLAND_DISPLAY=wayland-0 cargo run --locked --quiet -- --panel --live-tasks >/dev/null 2>&1; then
+    echo "Live task list unexpectedly accepted a host display" >&2
+    exit 1
+fi

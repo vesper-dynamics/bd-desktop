@@ -1,12 +1,16 @@
 //! Bounded, read-only application discovery. XDG paths are the only sources.
 mod exec;
+mod icons;
+mod terminal;
 pub use exec::LaunchSpec;
+pub use icons::IconResolver;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
 };
+pub use terminal::TerminalCommand;
 
 /// A launcher's display row; unsupported entries are visible but not executable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +23,8 @@ pub struct Application {
     pub comment: String,
     /// Entry source used for explicit launch preview.
     pub source: PathBuf,
+    /// Optional XDG icon name or local image path.
+    pub icon: Option<String>,
     /// Parsed command or the reason it is unavailable.
     pub launch: Result<LaunchSpec, &'static str>,
 }
@@ -53,6 +59,11 @@ pub fn xdg_roots() -> Vec<PathBuf> {
 
 /// Read only bounded Desktop Entry files under the supplied roots. Never execute them.
 pub fn discover(roots: &[PathBuf]) -> Catalog {
+    discover_with_terminal(roots, None)
+}
+
+/// Discover entries with an optional explicitly configured terminal wrapper.
+pub fn discover_with_terminal(roots: &[PathBuf], terminal: Option<&TerminalCommand>) -> Catalog {
     let mut catalog = Catalog::default();
     let mut seen = BTreeSet::new();
     let mut inspected = 0usize;
@@ -114,7 +125,8 @@ pub fn discover(roots: &[PathBuf]) -> Catalog {
                 })();
                 match read {
                     Ok(content) => {
-                        if let Some(app) = parse_entry(&id, &path, &content) {
+                        if let Some(app) = parse_entry_with_terminal(&id, &path, &content, terminal)
+                        {
                             catalog.applications.push(app);
                         }
                     }
@@ -134,6 +146,16 @@ pub fn discover(roots: &[PathBuf]) -> Catalog {
 
 /// Parse a single entry. Hidden entries and non-application types are omitted.
 pub fn parse_entry(id: &str, source: &Path, content: &str) -> Option<Application> {
+    parse_entry_with_terminal(id, source, content, None)
+}
+
+/// Parse a single entry with an optional configured terminal wrapper.
+pub fn parse_entry_with_terminal(
+    id: &str,
+    source: &Path,
+    content: &str,
+    terminal: Option<&TerminalCommand>,
+) -> Option<Application> {
     let mut fields = BTreeMap::new();
     let mut in_entry = false;
     for line in content.lines() {
@@ -172,7 +194,8 @@ pub fn parse_entry(id: &str, source: &Path, content: &str) -> Option<Application
         .and_then(decode)
         .filter(|s| s.len() <= 1024)
         .unwrap_or_default();
-    let launch = if get("Terminal") == Some("true") {
+    let needs_terminal = get("Terminal") == Some("true");
+    let launch = if needs_terminal && terminal.is_none() {
         Err("Terminal launch is not configured")
     } else {
         get("Exec")
@@ -191,7 +214,11 @@ pub fn parse_entry(id: &str, source: &Path, content: &str) -> Option<Application
                 if get("TryExec").is_some_and(|p| !executable_exists(p)) {
                     Err("TryExec unavailable")
                 } else {
-                    Ok(spec)
+                    Ok(if needs_terminal {
+                        terminal.expect("checked configured terminal").wrap(spec)
+                    } else {
+                        spec
+                    })
                 }
             })
     };
@@ -200,6 +227,9 @@ pub fn parse_entry(id: &str, source: &Path, content: &str) -> Option<Application
         name,
         comment,
         source: source.to_path_buf(),
+        icon: get("Icon")
+            .and_then(decode)
+            .filter(|icon| icon.len() <= 1024),
         launch,
     })
 }

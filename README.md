@@ -21,7 +21,7 @@ cargo run --locked -- --panel --reserve --background
 
 Quit the shell with its own Quit shell button. No session files, login manager, wallpaper settings or existing compositor are changed or installed; the optional wallpaper is only a temporary Wayland background surface.
 
-Catalog reads the XDG application roots and applies precedence, hidden flags and common Exec field codes from the [Desktop Entry specification](https://specifications.freedesktop.org/desktop-entry/latest-single/). The launcher uses literal argv without adding a shell. Unsupported or terminal-required entries are disabled. No localized labels, D-Bus activation, app icons, task list, status notifier or desktop service integration yet.
+Catalog reads the XDG application roots and applies precedence, hidden flags and common Exec field codes from the [Desktop Entry specification](https://specifications.freedesktop.org/desktop-entry/latest-single/). The launcher uses literal argv without adding a shell. Unsupported entries are disabled. Local PNG/SVG icons use BD_ICON_THEME with inherited theme and hicolor/pixmaps fallback. Terminal entries remain disabled unless explicitly configured. Localized labels, D-Bus activation, interactive task/workspace controls, status notifier and other desktop services are not complete.
 
 `./scripts/check` validates synthetic discovery, argument parsing, selection/approval, strict linting and a private headless render. No real installed application is launched by tests.
 
@@ -34,3 +34,23 @@ cargo run --locked -- --attention-preview
 ```
 
 This synthetic window demonstrates a stable workspace profile, focus switching between coding and music, a compact working set, shared media control state, explicitly including another activity's context, and immersive mode that hides the edges without losing state. bd-collaboration owns the context windows and merges. bd-context checks scope and fits whole ranked groups to the working budget, preserving competing alternatives; the shell recomputes on events, focus changes and time ticks. It uses no model, private data, playback or process execution. Actual app focus events and cooperating application service adapters are future work.
+
+## Nested task list and keyboard launcher
+
+Start the nested compositor first and use the socket it prints, for example:
+
+```sh
+WAYLAND_DISPLAY=bd-dragon-1 cargo run --locked -- --panel --reserve --live-tasks
+```
+
+Live task titles are read only from that explicitly selected private nested socket, never from Plasma. Metadata updates atomically on protocol Done and disappears on Closed. This first task bar displays titles; clicking to focus/minimize and workspace pills await a restricted compositor control protocol.
+
+Up/Down navigates enabled results; Enter previews then a separate Enter confirms, Escape cancels the preview or closes the launcher. An opt-in `--single-enter` launches directly on Enter. Holding Enter never repeatedly launches. To enable terminal entries, configure a terminal executable and any literal prefix arguments:
+
+```sh
+cargo run --locked -- --launcher --terminal-program foot
+# Example for a terminal that needs an execution prefix:
+cargo run --locked -- --launcher --terminal-program konsole --terminal-arg -e
+```
+
+The command preview includes the terminal, original argv and declared working directory; no shell is added. The actual desktop and terminal applications remain responsible for their own behavior. Icon lookup stays local and bounded.

@@ -106,3 +106,52 @@ fn search_selection_and_apply_are_separate() {
     state.search("|");
     assert!(state.error.is_some() && state.visible.is_empty());
 }
+
+#[test]
+fn keyboard_selection_requires_distinct_confirmation() {
+    let source = Path::new("/synthetic/example.desktop");
+    let catalog = Catalog {
+        applications: vec![
+            parse_entry("a.desktop", source, &entry("App A", "app-a")).unwrap(),
+            parse_entry(
+                "b.desktop",
+                source,
+                &(entry("Disabled", "disabled") + "Terminal=true\n"),
+            )
+            .unwrap(),
+            parse_entry("c.desktop", source, &entry("App C", "app-c")).unwrap(),
+        ],
+        skipped: 0,
+    };
+    let mut state = Launcher::new(catalog);
+    assert_eq!(state.selected, Some(0));
+    assert_eq!(state.navigate(true), Some(2));
+    assert!(state.take_launch().is_none());
+    assert!(!state.enter(false));
+    assert!(state.pending.is_some());
+    assert!(state.enter(false));
+    assert_eq!(state.take_launch().unwrap().command.program, "app-c");
+    state.navigate(false);
+    assert!(state.enter(true));
+    assert_eq!(state.take_launch().unwrap().command.program, "app-a");
+    state.search("no such app");
+    assert!(!state.enter(true));
+}
+
+#[test]
+fn configured_terminal_wraps_literal_argv() {
+    use bd_desktop::catalog::{TerminalCommand, parse_entry_with_terminal};
+    let terminal = TerminalCommand::new("foot".into(), vec!["-e".into()]).unwrap();
+    let command = parse_entry_with_terminal(
+        "fixture.desktop",
+        Path::new("/synthetic/fixture.desktop"),
+        &(entry("Fixture", "app \"a b; literal\"") + "Terminal=true\nPath=/synthetic\n"),
+        Some(&terminal),
+    )
+    .unwrap()
+    .launch
+    .unwrap();
+    assert_eq!(command.program, "foot");
+    assert_eq!(command.args, ["-e", "app", "a b; literal"]);
+    assert_eq!(command.cwd.as_deref(), Some("/synthetic"));
+}

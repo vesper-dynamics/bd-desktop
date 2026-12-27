@@ -12,3 +12,5 @@ The first launcher reads common Desktop Entry fields. No implicit shell, file UR
 ## Attention contract
 
 A stable profile is separate from activity history. Cooperating services provide scoped semantic events. A future host derives activity from actual app focus and authorizes relevant cross-activity merges; no inferred focus grants effect permissions. The preview uses synthetic events, actual ContextEngine windows/merges, and bd-context's scope and ranked compaction. Never save a compacted representation over source history. A central view and its compact peripheral counterpart share service state. Immersive mode hides periphery only.
+
+`live_tasks` is an optional bounded foreign-toplevel reader with a cancelable private socket thread, committed snapshots and no control requests. `catalog/icons` builds a bounded local icon search path once; `catalog/terminal` wraps only configured terminal entries using literal argv. Launcher navigation changes selection but cannot execute; explicit Enter/Launch consumes its frozen preview.

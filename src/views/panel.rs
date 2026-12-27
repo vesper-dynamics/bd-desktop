@@ -1,6 +1,6 @@
 //! Named desktop surfaces and explicit shell controls. No session or display settings are changed.
 use super::LauncherView;
-use crate::catalog::{Application, Catalog, LaunchSpec, discover, xdg_roots};
+use crate::catalog::{Application, Catalog, LaunchSpec, xdg_roots};
 use bd_gui::{
     ActionAvailability, AppWindowSpec, ButtonVariant, DesktopRole, DesktopSurface, Edge,
     LogicalSize, Role, action_button, color, keyboard_group, row,
@@ -16,6 +16,8 @@ struct Panel {
     launcher: Option<WindowHandle<LauncherView>>,
     opening: bool,
     status: String,
+    tasks: Option<crate::live_tasks::LiveTasks>,
+    single_enter: bool,
 }
 impl Panel {
     fn open_launcher(&mut self, cx: &mut Context<Self>) {
@@ -31,6 +33,7 @@ impl Panel {
             return;
         }
         let catalog = (*self.catalog).clone();
+        let single_enter = self.single_enter;
         let options = DesktopSurface::new(
             "org.babydragon.launcher",
             DesktopRole::Launcher(LogicalSize::new(540., 460.).unwrap()),
@@ -41,7 +44,7 @@ impl Panel {
         self.opening = true;
         let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title("Baby Dragon launcher");
-            cx.new(|cx| LauncherView::new(catalog, true, window, cx))
+            cx.new(|cx| LauncherView::new_with_mode(catalog, true, single_enter, window, cx))
         });
         cx.spawn(async move |weak, cx| {
             let result = opening.await;
@@ -80,11 +83,53 @@ impl gpui::Render for Panel {
                 },
                 cx.listener(|panel, _, _, cx| panel.open_launcher(cx)),
             ))
-            .child(div().flex_1().child(if self.status.is_empty() {
-                "Baby Dragon".to_string()
-            } else {
-                self.status.clone()
-            }))
+            .child(
+                div()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(if let Some(tasks) = &self.tasks {
+                        let snapshot = tasks.snapshot();
+                        if snapshot.status.is_empty() {
+                            let titles = snapshot
+                                .tasks
+                                .iter()
+                                .take(5)
+                                .map(|task| {
+                                    if task.title.is_empty() {
+                                        task.app_id.as_str()
+                                    } else {
+                                        task.title.as_str()
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join("  |  ");
+                            format!(
+                                "{}{}{}",
+                                if titles.is_empty() {
+                                    "No open windows".into()
+                                } else {
+                                    titles
+                                },
+                                if snapshot.tasks.len() > 5 {
+                                    format!("  +{}", snapshot.tasks.len() - 5)
+                                } else {
+                                    String::new()
+                                },
+                                if snapshot.limited {
+                                    " (bounded list)"
+                                } else {
+                                    ""
+                                }
+                            )
+                        } else {
+                            snapshot.status
+                        }
+                    } else if self.status.is_empty() {
+                        "Baby Dragon".to_string()
+                    } else {
+                        self.status.clone()
+                    }),
+            )
             .child(format!(
                 "{:02}:{:02} UTC",
                 seconds / 3600,
@@ -125,6 +170,7 @@ pub fn open_preview(cx: &mut App) {
                 name: name.into(),
                 comment: "Synthetic preview".into(),
                 source: Default::default(),
+                icon: None,
                 launch: Ok(LaunchSpec {
                     program: name.to_lowercase(),
                     args: Vec::new(),
@@ -156,7 +202,26 @@ pub fn open_preview(cx: &mut App) {
 /// Explicit request for an actual panel on the currently selected Wayland output.
 /// Reserves space only when the caller explicitly asks.
 pub fn open_panel(cx: &mut App, reserve: bool) {
-    let catalog = Rc::new(discover(&xdg_roots()));
+    open_panel_with_tasks(cx, reserve, false);
+}
+
+/// Open the panel with an optional explicitly nested read-only window list.
+pub fn open_panel_with_tasks(cx: &mut App, reserve: bool, live_tasks: bool) {
+    open_panel_with_options(cx, reserve, live_tasks, false, None);
+}
+
+/// Open panel with an explicitly configured launcher confirmation mode.
+pub fn open_panel_with_options(
+    cx: &mut App,
+    reserve: bool,
+    live_tasks: bool,
+    single_enter: bool,
+    terminal: Option<crate::catalog::TerminalCommand>,
+) {
+    let catalog = Rc::new(crate::catalog::discover_with_terminal(
+        &xdg_roots(),
+        terminal.as_ref(),
+    ));
     let options = DesktopSurface::new(
         "org.babydragon.panel",
         DesktopRole::Panel {
@@ -170,10 +235,22 @@ pub fn open_panel(cx: &mut App, reserve: bool) {
     .unwrap();
     let opening = cx.open_window(options, move |_, cx| {
         cx.new(|cx| {
+            let (tasks, status) = if live_tasks {
+                match crate::live_tasks::LiveTasks::connect() {
+                    Ok(tasks) => (Some(tasks), String::new()),
+                    Err(error) => (None, error),
+                }
+            } else {
+                (None, String::new())
+            };
             cx.spawn(async move |weak, cx| {
                 loop {
                     cx.background_executor()
-                        .timer(Duration::from_secs(15))
+                        .timer(if live_tasks {
+                            Duration::from_millis(250)
+                        } else {
+                            Duration::from_secs(15)
+                        })
                         .await;
                     if weak.update(cx, |_, cx| cx.notify()).is_err() {
                         break;
@@ -185,7 +262,9 @@ pub fn open_panel(cx: &mut App, reserve: bool) {
                 catalog,
                 launcher: None,
                 opening: false,
-                status: String::new(),
+                status,
+                tasks,
+                single_enter,
             }
         })
     });
@@ -216,14 +295,23 @@ pub fn open_wallpaper(cx: &mut App) {
 
 /// Open the real installed-application launcher in an ordinary window.
 pub fn open_launcher_window(cx: &mut App) {
-    let catalog = discover(&xdg_roots());
+    open_launcher_with_mode(cx, false, None);
+}
+
+/// Open the installed launcher with configured confirmation behavior.
+pub fn open_launcher_with_mode(
+    cx: &mut App,
+    single_enter: bool,
+    terminal: Option<crate::catalog::TerminalCommand>,
+) {
+    let catalog = crate::catalog::discover_with_terminal(&xdg_roots(), terminal.as_ref());
     let opening = cx.open_window(
         AppWindowSpec::standard("org.babydragon.launcher.window")
             .unwrap()
             .options(cx, None),
         move |window, cx| {
             window.set_window_title("Baby Dragon applications");
-            cx.new(|cx| LauncherView::new(catalog, true, window, cx))
+            cx.new(|cx| LauncherView::new_with_mode(catalog, true, single_enter, window, cx))
         },
     );
     cx.spawn(async move |cx| match opening.await {

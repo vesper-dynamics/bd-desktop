@@ -3,5 +3,6 @@
 #![deny(missing_docs)]
 pub mod attention;
 pub mod catalog;
+pub mod live_tasks;
 pub mod state;
 pub mod views;

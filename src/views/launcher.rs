@@ -16,6 +16,8 @@ pub struct LauncherView {
     status: String,
     scroll: UniformListScrollHandle,
     allow_launch: bool,
+    single_enter: bool,
+    icons: std::collections::BTreeMap<String, std::path::PathBuf>,
 }
 
 impl LauncherView {
@@ -23,6 +25,16 @@ impl LauncherView {
     pub fn new(
         catalog: Catalog,
         allow_launch: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_with_mode(catalog, allow_launch, false, window, cx)
+    }
+    /// Configure optional single-Enter launch; synthetic views remain non-executing.
+    pub fn new_with_mode(
+        catalog: Catalog,
+        allow_launch: bool,
+        single_enter: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -37,13 +49,64 @@ impl LauncherView {
             cx.notify();
         })
         .detach();
+        let resolver = crate::catalog::IconResolver::current();
+        let icons = catalog
+            .applications
+            .iter()
+            .filter_map(|app| app.icon.as_ref())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .take(512)
+            .filter_map(|name| resolver.lookup(name).map(|path| (name.clone(), path)))
+            .collect();
         Self {
             state: Launcher::new(catalog),
             search,
             status: String::new(),
             scroll: UniformListScrollHandle::new(),
             allow_launch,
+            single_enter,
+            icons,
         }
+    }
+    fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if window.default_prevented() || self.search.read(cx).is_composing() {
+            return;
+        }
+        let keys = &event.keystroke;
+        let modifiers = &keys.modifiers;
+        if modifiers.control
+            || modifiers.alt
+            || modifiers.shift
+            || modifiers.platform
+            || modifiers.function
+        {
+            return;
+        }
+        match keys.key.as_str() {
+            "up" | "down" if self.search.read(cx).focus_handle(cx).is_focused(window) => {
+                if let Some(row) = self.state.navigate(keys.key == "down") {
+                    self.scroll
+                        .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+                }
+            }
+            "enter" if self.search.read(cx).focus_handle(cx).is_focused(window) => {
+                if !event.is_held && self.state.enter(self.single_enter) {
+                    self.launch(cx);
+                }
+            }
+            "escape" if !event.is_held => {
+                if self.state.pending.is_some() {
+                    self.state.pending = None;
+                } else {
+                    window.remove_window();
+                }
+            }
+            _ => return,
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        cx.notify();
     }
     fn launch(&mut self, cx: &mut Context<Self>) {
         if !self.allow_launch {
@@ -63,6 +126,7 @@ impl gpui::Render for LauncherView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let host = cx.entity();
         keyboard_group(div())
+            .on_key_down(cx.listener(Self::key))
             .size_full()
             .flex()
             .flex_col()
@@ -100,10 +164,38 @@ impl gpui::Render for LauncherView {
                                     div()
                                         .id(("application-row", index))
                                         .h(px(42.))
+                                        .when(view.state.selected == Some(row_index), |d| {
+                                            d.bg(color(Role::Raised))
+                                        })
                                         .px_2()
                                         .flex()
                                         .items_center()
                                         .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .w(px(24.))
+                                                .h(px(24.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    if let Some(icon) = app
+                                                        .icon
+                                                        .as_ref()
+                                                        .and_then(|name| view.icons.get(name))
+                                                    {
+                                                        gpui::img(icon.clone())
+                                                            .size(px(24.))
+                                                            .into_any_element()
+                                                    } else {
+                                                        div()
+                                                            .text_color(color(Role::Muted))
+                                                            .child("◇")
+                                                            .into_any_element()
+                                                    },
+                                                ),
+                                        )
                                         .child(
                                             div().flex_1().min_w(px(80.)).overflow_hidden().child(
                                                 SharedString::from(match &app.launch {

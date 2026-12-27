@@ -1,28 +1,71 @@
 //! Desktop shell entry point. Ordinary read-only preview is the default.
 use gpui::App;
 fn main() {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let raw: Vec<_> = std::env::args().skip(1).collect();
+    let mut args = Vec::new();
+    let mut terminal_program = None;
+    let mut terminal_args = Vec::new();
+    let mut iter = raw.into_iter();
+    while let Some(flag) = iter.next() {
+        match flag.as_str() {
+            "--terminal-program" if terminal_program.is_none() => {
+                let Some(program) = iter.next() else {
+                    eprintln!("Missing terminal program");
+                    std::process::exit(2);
+                };
+                terminal_program = Some(program);
+            }
+            "--terminal-arg" if terminal_program.is_some() => {
+                let Some(arg) = iter.next() else {
+                    eprintln!("Missing terminal argument");
+                    std::process::exit(2);
+                };
+                terminal_args.push(arg);
+            }
+            _ => args.push(flag),
+        }
+    }
+    let terminal = terminal_program
+        .map(|program| bd_desktop::catalog::TerminalCommand::new(program, terminal_args))
+        .transpose()
+        .unwrap_or_else(|error| {
+            eprintln!("{error}");
+            std::process::exit(2);
+        });
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "bd-desktop [--attention-preview | --launcher | --panel [--reserve] [--background]]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a wallpaper layer."
+            "bd-desktop [--attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a wallpaper layer. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries."
         );
         return;
     }
     let attention = args.iter().any(|a| a == "--attention-preview");
     let panel = args.iter().any(|a| a == "--panel");
     let launcher = args.iter().any(|a| a == "--launcher");
+    let single_enter = args.iter().any(|a| a == "--single-enter");
+    let live_tasks = args.iter().any(|a| a == "--live-tasks");
     let reserve = args.iter().any(|a| a == "--reserve");
     let background = args.iter().any(|a| a == "--background");
     if args.iter().any(|a| {
         !matches!(
             a.as_str(),
-            "--attention-preview" | "--launcher" | "--panel" | "--reserve" | "--background"
+            "--attention-preview"
+                | "--launcher"
+                | "--panel"
+                | "--reserve"
+                | "--background"
+                | "--live-tasks"
+                | "--single-enter"
         )
-    }) || (!panel && (reserve || background))
+    }) || (!panel && (reserve || background || live_tasks))
+        || ((single_enter || terminal.is_some()) && !(panel || launcher))
         || (panel && launcher)
         || (attention && (panel || launcher))
     {
         eprintln!("Invalid options; use --help");
+        std::process::exit(2);
+    }
+    if live_tasks && !bd_desktop::live_tasks::nested_display_selected() {
+        eprintln!("--live-tasks requires explicitly selecting a bd-dragon nested display");
         std::process::exit(2);
     }
     bd_gui::application().run(move |cx: &mut App| {
@@ -36,11 +79,17 @@ fn main() {
             if background {
                 bd_desktop::views::open_wallpaper(cx);
             }
-            bd_desktop::views::open_panel(cx, reserve);
+            bd_desktop::views::open_panel_with_options(
+                cx,
+                reserve,
+                live_tasks,
+                single_enter,
+                terminal,
+            );
         } else if attention {
             bd_desktop::views::open_attention(cx);
         } else if launcher {
-            bd_desktop::views::open_launcher_window(cx);
+            bd_desktop::views::open_launcher_with_mode(cx, single_enter, terminal);
         } else {
             bd_desktop::views::open_preview(cx);
         }

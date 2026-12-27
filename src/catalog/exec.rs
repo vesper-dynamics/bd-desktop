@@ -15,11 +15,14 @@ pub struct LaunchSpec {
 impl LaunchSpec {
     /// Display an unambiguous argv preview, not an executable shell command.
     pub fn preview(&self) -> String {
-        std::iter::once(&self.program)
+        let argv = std::iter::once(&self.program)
             .chain(self.args.iter())
             .map(|s| format!("{s:?}"))
             .collect::<Vec<_>>()
-            .join(" ")
+            .join(" ");
+        self.cwd.as_ref().map_or(argv.clone(), |cwd| {
+            format!("{argv} · working directory {cwd:?}")
+        })
     }
 
     /// Launch only after the host has received an explicit user action.
