@@ -32,7 +32,8 @@ impl LaunchSpec {
         command
             .args(&self.args)
             .env_remove("BD_CONTROL_SOCKET")
-            .env_remove("BD_CONTROL_TOKEN");
+            .env_remove("BD_CONTROL_TOKEN")
+            .env_remove("BD_PRIVATE_BUS");
         if let Some(cwd) = &self.cwd {
             command.current_dir(cwd);
         }

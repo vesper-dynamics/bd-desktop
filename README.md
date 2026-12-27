@@ -58,3 +58,41 @@ The command preview includes the terminal, original argv and declared working di
 For the interactive panel, build this project and run the cooperating-shell example in [bd-compositor](https://github.com/vesper-dynamics/bd-compositor#cooperating-shell-with-live-task-controls). Ordinary nested applications never inherit the shell control capability from the launcher. No control request is produced by a snapshot, search, or passive observation. The integration map's optional nested smoke test verified both a real GPUI window and mapped panel plus the compositor controls in a separate virtual KWin session.
 
 Use `--theme ocean` (or any name listed by `--help`) to select the shared palette for the panel, launcher or preview without changing the host desktop.
+
+## Daily-driver nested session
+
+From the integration checkout, run:
+
+```sh
+../baby-dragon/scripts/nested-desktop vesper bottom
+```
+
+This builds and opens the nested compositor with its own D-Bus session,
+wallpaper, taskbar, launcher, local 24-hour clock/calendar, notifications and
+private status notifier tray. The panel can be anchored top or bottom.
+The wrapper does not log out, install a session, or change Plasma.
+
+The private bus is a separate daemon in a mode-0700 runtime subdirectory with
+no automatic service activation. Nested applications inherit that bus, not the
+host user bus. `--notifications` and `--tray` reject ordinary host sessions.
+Test notifications with `notify-send "Baby Dragon" "Hello"` in a terminal
+opened **inside the nested desktop**. The latest active toast does not reserve
+work space or steal keyboard focus. The panel's Notifications button opens
+session-only bounded history and action buttons. Notification actions emit
+standard D-Bus signals; they never execute payload text. The tray supports
+bounded authenticated same-owner SNI registration, icon-name lookup, explicit
+Activate and disconnected-item removal; DBusMenu and pixmap-only icons remain
+future work.
+
+The default launcher enables read-only system status (WirePlumber default sink,
+NetworkManager connectivity and UPower battery/power where available).
+No status sample changes a setting. Explicitly passing the third argument
+`--audio-controls` enables the nested panel's volume/mute controls; these affect
+the **shared host default audio sink**, so the default is read-only. Stale
+audio actions are rejected. Network and power remain read-only; no sleep,
+reboot, logout or lock operation is implemented here.
+
+`../baby-dragon/scripts/notification-smoke [top|bottom]` exercises private
+virtual KWin, a real D-Bus notification, actual mapped toast, replacement and
+close, unchanged work area and tray host; it cannot connect to the live Plasma
+display. Unit tests use a disposable bus and fake network/power/audio data.

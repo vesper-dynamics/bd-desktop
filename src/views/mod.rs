@@ -1,10 +1,17 @@
 //! GPUI shell views. Only the host opens layer surfaces or launches applications.
 mod attention;
+mod calendar;
 pub use attention::{AttentionView, open_attention};
 mod launcher;
+mod notifications;
 mod panel;
+mod service_preview;
+mod status;
+pub use service_preview::ServicePreview;
+mod tray;
 pub use launcher::LauncherView;
 pub use panel::{
-    open_launcher_window, open_launcher_with_mode, open_panel, open_panel_with_options,
-    open_panel_with_tasks, open_preview, open_wallpaper,
+    PanelOptions, open_launcher_window, open_launcher_with_mode, open_panel,
+    open_panel_with_options, open_panel_with_services, open_panel_with_tasks, open_preview,
+    open_wallpaper,
 };

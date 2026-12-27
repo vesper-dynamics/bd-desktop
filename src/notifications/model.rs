@@ -1,0 +1,243 @@
+//! Bounded session-only notification state. Payloads are plain text and actions
+//! are opaque D-Bus keys, never executable commands.
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
+
+const ACTIVE: usize = 32;
+const HISTORY: usize = 96;
+
+/// Close reason defined by the desktop notification protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Reason {
+    Expired = 1,
+    Dismissed = 2,
+    Closed = 3,
+    Other = 4,
+}
+
+/// Opaque action key and human-readable label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Button {
+    pub key: String,
+    pub label: String,
+}
+
+/// One immutable view of a received notification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub id: u32,
+    pub revision: u64,
+    pub app: String,
+    pub summary: String,
+    pub body: String,
+    pub actions: Vec<Button>,
+    pub resident: bool,
+    pub expires: Option<Instant>,
+}
+
+/// Retained history is in memory only. No application payload is written to disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct History {
+    pub notice: Notice,
+    pub reason: Reason,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    pub active: Vec<Notice>,
+    pub history: Vec<History>,
+    pub status: String,
+}
+
+pub struct Incoming {
+    pub replaces: u32,
+    pub app: String,
+    pub summary: String,
+    pub body: String,
+    pub actions: Vec<String>,
+    pub timeout: i32,
+    pub resident: bool,
+}
+
+#[derive(Default)]
+pub struct State {
+    next: u32,
+    revision: u64,
+    active: VecDeque<Notice>,
+    history: VecDeque<History>,
+}
+fn plain(text: &str, limit: usize) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .filter(|c| !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        .take(limit)
+        .collect()
+}
+impl State {
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            active: self.active.iter().cloned().collect(),
+            history: self.history.iter().cloned().collect(),
+            status: String::new(),
+        }
+    }
+    pub fn insert(
+        &mut self,
+        input: Incoming,
+        now: Instant,
+    ) -> Result<(u32, Option<u32>), &'static str> {
+        if input.actions.len() > 16 || !input.actions.len().is_multiple_of(2) || input.timeout < -1
+        {
+            return Err("Invalid notification actions or timeout");
+        }
+        let mut actions = Vec::new();
+        for pair in input.actions.as_chunks::<2>().0 {
+            if pair[0].is_empty()
+                || pair[0].len() > 128
+                || pair[0].chars().any(char::is_control)
+                || actions.iter().any(|a: &Button| a.key == pair[0])
+            {
+                return Err("Invalid or duplicate notification action");
+            }
+            actions.push(Button {
+                key: pair[0].clone(),
+                label: plain(&pair[1], 80),
+            });
+        }
+        let existing = self.active.iter().position(|n| n.id == input.replaces);
+        let id = if existing.is_some() {
+            input.replaces
+        } else {
+            self.next
+                .checked_add(1)
+                .ok_or("Notification IDs exhausted")?
+        };
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or("Notification revisions exhausted")?;
+        let timeout = match input.timeout {
+            0 => None,
+            -1 => Some(Duration::from_secs(6)),
+            n => Some(Duration::from_millis(n as u64)),
+        };
+        let notice = Notice {
+            id,
+            revision,
+            app: plain(&input.app, 80),
+            summary: plain(&input.summary, 160),
+            body: plain(&input.body, 1024),
+            actions,
+            resident: input.resident,
+            expires: timeout.and_then(|d| now.checked_add(d)),
+        };
+        self.revision = revision;
+        let evicted = if let Some(index) = existing {
+            self.active.remove(index);
+            None
+        } else {
+            self.next = id;
+            if self.active.len() == ACTIVE {
+                let oldest = self.active.front().map(|n| n.id);
+                oldest.filter(|&id| self.close(id, None, Reason::Other))
+            } else {
+                None
+            }
+        };
+        self.active.push_back(notice);
+        Ok((id, evicted))
+    }
+    pub fn close(&mut self, id: u32, revision: Option<u64>, reason: Reason) -> bool {
+        let Some(i) = self
+            .active
+            .iter()
+            .position(|n| n.id == id && revision.is_none_or(|r| n.revision == r))
+        else {
+            return false;
+        };
+        let Some(notice) = self.active.remove(i) else {
+            return false;
+        };
+        if self.history.len() == HISTORY {
+            self.history.pop_front();
+        }
+        self.history.push_back(History { notice, reason });
+        true
+    }
+    pub fn action(&mut self, id: u32, revision: u64, key: &str) -> Option<bool> {
+        let n = self.active.iter().find(|n| {
+            n.id == id && n.revision == revision && n.actions.iter().any(|a| a.key == key)
+        })?;
+        let dismiss = !n.resident;
+        if dismiss {
+            self.close(id, Some(revision), Reason::Dismissed);
+        }
+        Some(dismiss)
+    }
+    pub fn expire(&mut self, now: Instant) -> Vec<u32> {
+        let ids: Vec<_> = self
+            .active
+            .iter()
+            .filter(|n| n.expires.is_some_and(|at| now >= at))
+            .map(|n| n.id)
+            .collect();
+        for &id in &ids {
+            self.close(id, None, Reason::Expired);
+        }
+        ids
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn incoming() -> Incoming {
+        Incoming {
+            replaces: 0,
+            app: "Fixture".into(),
+            summary: "Hello".into(),
+            body: "Plain".into(),
+            actions: vec!["open".into(), "Open".into()],
+            timeout: -1,
+            resident: false,
+        }
+    }
+    #[test]
+    fn replacement_generations_and_actions_are_current() {
+        let now = Instant::now();
+        let mut s = State::default();
+        let (id, _) = s.insert(incoming(), now).unwrap();
+        let before = s.snapshot().active[0].revision;
+        let (same, _) = s
+            .insert(
+                Incoming {
+                    replaces: id,
+                    ..incoming()
+                },
+                now,
+            )
+            .unwrap();
+        assert_eq!(same, id);
+        assert!(!s.close(id, Some(before), Reason::Dismissed));
+        let revision = s.snapshot().active[0].revision;
+        assert_eq!(s.action(id, revision, "unknown"), None);
+        assert_eq!(s.action(id, revision, "open"), Some(true));
+        assert_eq!(s.action(id, revision, "open"), None);
+        assert_eq!(s.snapshot().history[0].reason, Reason::Dismissed);
+    }
+    #[test]
+    fn bounds_eviction_and_expiry() {
+        let now = Instant::now();
+        let mut s = State::default();
+        for _ in 0..120 {
+            s.insert(incoming(), now).unwrap();
+        }
+        assert_eq!(s.snapshot().active.len(), ACTIVE);
+        assert!(s.snapshot().history.len() <= HISTORY);
+        assert_eq!(s.expire(now + Duration::from_secs(7)).len(), ACTIVE);
+        assert_eq!(s.snapshot().history.len(), HISTORY);
+    }
+}

@@ -6,12 +6,9 @@ use bd_gui::{
     LogicalSize, Role, action_button, color, keyboard_group, row,
 };
 use gpui::{App, Context, Window, WindowHandle, div, prelude::*, px};
-use std::{
-    rc::Rc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{rc::Rc, time::Duration};
 
-struct Panel {
+pub(super) struct Panel {
     catalog: Rc<Catalog>,
     launcher: Option<WindowHandle<LauncherView>>,
     opening: bool,
@@ -19,6 +16,13 @@ struct Panel {
     tasks: Option<crate::live_tasks::LiveTasks>,
     single_enter: bool,
     control: Option<crate::shell_control::ShellControl>,
+    notifications: Option<crate::notifications::Handle>,
+    pub(super) notification_surfaces: super::notifications::Surfaces,
+    pub(super) calendar: super::calendar::CalendarSurface,
+    services: Option<crate::services::status::Handle>,
+    pub(super) status_surface: super::status::StatusSurface,
+    tray: Option<crate::services::tray::Handle>,
+    pub(super) tray_surface: super::tray::TraySurface,
 }
 impl Panel {
     fn open_launcher(&mut self, cx: &mut Context<Self>) {
@@ -49,7 +53,7 @@ impl Panel {
         });
         cx.spawn(async move |weak, cx| {
             let result = opening.await;
-            let _ = weak.update(cx, |panel, cx| {
+            let _ = weak.update(cx, |panel: &mut Panel, cx| {
                 panel.opening = false;
                 match result {
                     Ok(handle) => panel.launcher = Some(handle),
@@ -167,11 +171,6 @@ impl Panel {
 }
 impl gpui::Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let seconds = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-            % 86400;
         keyboard_group(row())
             .size_full()
             .px_3()
@@ -189,10 +188,50 @@ impl gpui::Render for Panel {
                 cx.listener(|panel, _, _, cx| panel.open_launcher(cx)),
             ))
             .child(self.task_strip(cx))
-            .child(format!(
-                "{:02}:{:02} UTC",
-                seconds / 3600,
-                (seconds % 3600) / 60
+            .when_some(self.notifications.clone(), |root, service| {
+                let snapshot = service.snapshot();
+                root.child(action_button(
+                    "notifications",
+                    if snapshot.status.is_empty() {
+                        format!("Notifications ({})", snapshot.active.len())
+                    } else {
+                        snapshot.status
+                    },
+                    ButtonVariant::Secondary,
+                    ActionAvailability::Ready,
+                    cx.listener(move |panel, _, _, cx| {
+                        panel.notification_surfaces.open_history(&service, cx)
+                    }),
+                ))
+            })
+            .when_some(self.services.clone(), |root, service| {
+                let snapshot = service.snapshot();
+                let label = format!(
+                    "{} · {}",
+                    snapshot.network.unwrap_or("Status"),
+                    snapshot.audio.map_or("Audio".to_owned(), |a| if a.muted {
+                        "Muted".into()
+                    } else {
+                        format!("{}%", a.volume)
+                    })
+                );
+                root.child(action_button(
+                    "system-status",
+                    label,
+                    ButtonVariant::Ghost,
+                    ActionAvailability::Ready,
+                    cx.listener(move |panel, _, _, cx| panel.status_surface.open(&service, cx)),
+                ))
+            })
+            .when_some(self.tray.as_ref(), |root, tray| {
+                root.child(super::tray::strip(tray, cx))
+            })
+            .child(action_button(
+                "clock",
+                crate::services::calendar::clock(),
+                ButtonVariant::Ghost,
+                ActionAvailability::Ready,
+                cx.listener(|panel, _, _, cx| panel.calendar.open(cx)),
             ))
             .child(action_button(
                 "close-panel",
@@ -277,6 +316,53 @@ pub fn open_panel_with_options(
     single_enter: bool,
     terminal: Option<crate::catalog::TerminalCommand>,
 ) {
+    open_panel_with_services(
+        cx,
+        PanelOptions {
+            reserve,
+            live_tasks,
+            single_enter,
+            terminal,
+            ..Default::default()
+        },
+    )
+}
+
+/// Explicit desktop shell configuration. Effects stay disabled unless opted in.
+#[derive(Default)]
+pub struct PanelOptions {
+    /// Reserve the edge from maximized windows.
+    pub reserve: bool,
+    /// Read cooperating nested window metadata.
+    pub live_tasks: bool,
+    /// Direct Enter instead of separate launch confirmation.
+    pub single_enter: bool,
+    /// Literal configured terminal wrapper.
+    pub terminal: Option<crate::catalog::TerminalCommand>,
+    /// Anchor the startbar at the bottom instead of the top.
+    pub bottom: bool,
+    /// Private-session notification daemon.
+    pub notifications: bool,
+    /// Read-only host audio, network and power status.
+    pub system_status: bool,
+    /// Allow explicit changes to the shared default audio sink.
+    pub audio_controls: bool,
+    /// Private-session StatusNotifierWatcher and tray.
+    pub tray: bool,
+}
+/// Open a cooperating panel with explicit service options.
+pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
+    let PanelOptions {
+        reserve,
+        live_tasks,
+        single_enter,
+        terminal,
+        bottom,
+        notifications,
+        system_status,
+        audio_controls,
+        tray,
+    } = config;
     let catalog = Rc::new(crate::catalog::discover_with_terminal(
         &xdg_roots(),
         terminal.as_ref(),
@@ -284,7 +370,7 @@ pub fn open_panel_with_options(
     let options = DesktopSurface::new(
         "org.babydragon.panel",
         DesktopRole::Panel {
-            edge: Edge::Top,
+            edge: if bottom { Edge::Bottom } else { Edge::Top },
             thickness: 44.,
             reserve_space: reserve,
         },
@@ -302,16 +388,42 @@ pub fn open_panel_with_options(
             } else {
                 (None, String::new())
             };
+            let notifications = if notifications {
+                crate::notifications::Handle::start().ok()
+            } else {
+                None
+            };
+            let services = if system_status {
+                crate::services::status::Handle::start(audio_controls)
+            } else {
+                None
+            };
+            let tray = if tray {
+                crate::services::tray::Handle::start()
+            } else {
+                None
+            };
+            let poll_services = notifications.is_some() || services.is_some() || tray.is_some();
             cx.spawn(async move |weak, cx| {
                 loop {
                     cx.background_executor()
-                        .timer(if live_tasks {
+                        .timer(if live_tasks || poll_services {
                             Duration::from_millis(250)
                         } else {
                             Duration::from_secs(15)
                         })
                         .await;
-                    if weak.update(cx, |_, cx| cx.notify()).is_err() {
+                    if weak
+                        .update(cx, |panel: &mut Panel, cx| {
+                            if let Some(service) = panel.notifications.clone() {
+                                panel.notification_surfaces.refresh(&service, cx);
+                            }
+                            panel.status_surface.refresh(cx);
+                            panel.tray_surface.refresh(cx);
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -324,6 +436,13 @@ pub fn open_panel_with_options(
                 status,
                 tasks,
                 single_enter,
+                notifications,
+                notification_surfaces: super::notifications::Surfaces::new(bottom),
+                calendar: Default::default(),
+                services,
+                status_surface: Default::default(),
+                tray,
+                tray_surface: Default::default(),
                 control: if live_tasks {
                     crate::shell_control::ShellControl::from_environment()
                 } else {

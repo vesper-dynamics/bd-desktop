@@ -551,12 +551,14 @@ dependencies = [
  "bd-search",
  "gpui",
  "gpui_platform",
+ "jiff",
  "serde",
  "serde_json",
  "tempfile",
  "wayland-client",
  "wayland-protocols",
  "wayland-server",
+ "zbus 5.19.0",
 ]
 
 [[package]]

@@ -5,10 +5,21 @@ fn main() {
     let mut args = Vec::new();
     let mut terminal_program = None;
     let mut theme = None;
+    let mut panel_edge = None;
     let mut terminal_args = Vec::new();
     let mut iter = raw.into_iter();
     while let Some(flag) = iter.next() {
         match flag.as_str() {
+            "--panel-edge" if panel_edge.is_none() => {
+                panel_edge = match iter.next().as_deref() {
+                    Some("top") => Some(false),
+                    Some("bottom") => Some(true),
+                    _ => {
+                        eprintln!("Panel edge must be top or bottom");
+                        std::process::exit(2)
+                    }
+                };
+            }
             "--theme" if theme.is_none() => {
                 theme = iter
                     .next()
@@ -44,7 +55,7 @@ fn main() {
         });
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "bd-desktop [--attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a wallpaper layer. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries."
+            "bd-desktop [--attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a wallpaper layer. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --panel-edge top|bottom places the startbar. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
         );
         println!(
             "--theme NAME selects a color palette: {}",
@@ -59,6 +70,10 @@ fn main() {
     let live_tasks = args.iter().any(|a| a == "--live-tasks");
     let reserve = args.iter().any(|a| a == "--reserve");
     let background = args.iter().any(|a| a == "--background");
+    let notifications = args.iter().any(|a| a == "--notifications");
+    let system_status = args.iter().any(|a| a == "--system-status");
+    let tray = args.iter().any(|a| a == "--tray");
+    let audio_controls = args.iter().any(|a| a == "--audio-controls");
     if args.iter().any(|a| {
         !matches!(
             a.as_str(),
@@ -69,8 +84,21 @@ fn main() {
                 | "--background"
                 | "--live-tasks"
                 | "--single-enter"
+                | "--notifications"
+                | "--system-status"
+                | "--audio-controls"
+                | "--tray"
         )
-    }) || (!panel && (reserve || background || live_tasks))
+    }) || (!panel
+        && (reserve
+            || background
+            || live_tasks
+            || notifications
+            || system_status
+            || audio_controls
+            || tray
+            || panel_edge.is_some()))
+        || (audio_controls && !system_status)
         || ((single_enter || terminal.is_some()) && !(panel || launcher))
         || (panel && launcher)
         || (attention && (panel || launcher))
@@ -80,6 +108,12 @@ fn main() {
     }
     if live_tasks && !bd_desktop::live_tasks::nested_display_selected() {
         eprintln!("--live-tasks requires explicitly selecting a bd-dragon nested display");
+        std::process::exit(2);
+    }
+    if (notifications || tray || audio_controls)
+        && let Err(error) = bd_desktop::notifications::validate_environment()
+    {
+        eprintln!("{error}");
         std::process::exit(2);
     }
     bd_gui::set_theme(theme.unwrap_or_default());
@@ -94,12 +128,19 @@ fn main() {
             if background {
                 bd_desktop::views::open_wallpaper(cx);
             }
-            bd_desktop::views::open_panel_with_options(
+            bd_desktop::views::open_panel_with_services(
                 cx,
-                reserve,
-                live_tasks,
-                single_enter,
-                terminal,
+                bd_desktop::views::PanelOptions {
+                    reserve,
+                    live_tasks,
+                    single_enter,
+                    terminal,
+                    bottom: panel_edge.unwrap_or(false),
+                    notifications,
+                    system_status,
+                    audio_controls,
+                    tray,
+                },
             );
         } else if attention {
             bd_desktop::views::open_attention(cx);

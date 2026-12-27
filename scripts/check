@@ -8,8 +8,19 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo run --locked --quiet -- --help >/dev/null
 env -u DISPLAY -u WAYLAND_DISPLAY cargo run --locked --quiet --example headless_check
 env -u DISPLAY -u WAYLAND_DISPLAY cargo run --locked --quiet --example attention_check
+env -u DISPLAY -u WAYLAND_DISPLAY cargo run --locked --quiet --example services_check
 # Reject host-display live enumeration before opening a GPUI window.
-if env -u WAYLAND_SOCKET WAYLAND_DISPLAY=wayland-0 cargo run --locked --quiet -- --panel --live-tasks >/dev/null 2>&1; then
+# Even if validation regresses, these probes cannot connect to the real display.
+probe_runtime=$(mktemp -d /tmp/bd-service-probe.XXXXXX)
+trap 'rmdir "$probe_runtime" 2>/dev/null || true' EXIT
+if env -u DISPLAY -u WAYLAND_SOCKET XDG_RUNTIME_DIR="$probe_runtime" WAYLAND_DISPLAY=wayland-0 cargo run --locked --quiet -- --panel --live-tasks >/dev/null 2>&1; then
     echo "Live task list unexpectedly accepted a host display" >&2
     exit 1
 fi
+# Neither notifications nor a tray or shared audio effects may use a host bus.
+for opt in --notifications --tray --audio-controls; do
+    if env -u DISPLAY -u BD_PRIVATE_BUS -u WAYLAND_SOCKET XDG_RUNTIME_DIR="$probe_runtime" WAYLAND_DISPLAY=bd-dragon-1 cargo run --locked --quiet -- --panel --system-status "$opt" >/dev/null 2>&1; then
+        echo "Private service unexpectedly accepted a non-private bus: $opt" >&2
+        exit 1
+    fi
+done
