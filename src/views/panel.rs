@@ -23,6 +23,7 @@ pub(super) struct Panel {
     pub(super) status_surface: super::status::StatusSurface,
     tray: Option<crate::services::tray::Handle>,
     pub(super) tray_surface: super::tray::TraySurface,
+    pub(super) theme_surface: super::theme_picker::ThemeSurface,
 }
 impl Panel {
     fn open_launcher(&mut self, cx: &mut Context<Self>) {
@@ -227,6 +228,17 @@ impl gpui::Render for Panel {
                 root.child(super::tray::strip(tray, cx))
             })
             .child(action_button(
+                "shared-theme",
+                if bd_gui::theme_sync_error(cx).is_some() {
+                    "Theme settings!"
+                } else {
+                    bd_gui::active_theme().label()
+                },
+                ButtonVariant::Ghost,
+                ActionAvailability::Ready,
+                cx.listener(|panel, _, _, cx| panel.theme_surface.open(cx)),
+            ))
+            .child(action_button(
                 "clock",
                 crate::services::calendar::clock(),
                 ButtonVariant::Ghost,
@@ -420,6 +432,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                             }
                             panel.status_surface.refresh(cx);
                             panel.tray_surface.refresh(cx);
+                            panel.theme_surface.refresh(cx);
                             cx.notify();
                         })
                         .is_err()
@@ -443,6 +456,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 status_surface: Default::default(),
                 tray,
                 tray_surface: Default::default(),
+                theme_surface: Default::default(),
                 control: if live_tasks {
                     crate::shell_control::ShellControl::from_environment()
                 } else {

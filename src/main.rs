@@ -116,8 +116,8 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(2);
     }
-    bd_gui::set_theme(theme.unwrap_or_default());
     bd_gui::application().run(move |cx: &mut App| {
+        bd_gui::start_theme_sync(cx, bd_gui::DesktopTheme::Vesper, theme);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()

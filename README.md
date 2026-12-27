@@ -96,3 +96,12 @@ reboot, logout or lock operation is implemented here.
 virtual KWin, a real D-Bus notification, actual mapped toast, replacement and
 close, unchanged work area and tray host; it cannot connect to the live Plasma
 display. Unit tests use a disposable bus and fake network/power/audio data.
+
+### Shared appearance
+
+The theme button in the startbar opens a swatch chooser. Explicitly selecting
+a palette atomically saves the shared settings and updates watching GUI apps
+(bd-player, bd-mp3diags, Synweft and other updated bd-desktop instances).
+`nested-desktop shared bottom` follows the saved palette on startup.
+An explicit palette argument or `--theme` is an initial local preview, which
+does not rewrite the shared selection; future shared changes are still followed.

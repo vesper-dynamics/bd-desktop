@@ -8,6 +8,7 @@ mod panel;
 mod service_preview;
 mod status;
 pub use service_preview::ServicePreview;
+mod theme_picker;
 mod tray;
 pub use launcher::LauncherView;
 pub use panel::{
