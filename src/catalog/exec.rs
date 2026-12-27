@@ -29,7 +29,10 @@ impl LaunchSpec {
     /// No shell is injected, and file/URL field codes are never guessed.
     pub fn launch(&self) -> std::io::Result<()> {
         let mut command = Command::new(&self.program);
-        command.args(&self.args);
+        command
+            .args(&self.args)
+            .env_remove("BD_CONTROL_SOCKET")
+            .env_remove("BD_CONTROL_TOKEN");
         if let Some(cwd) = &self.cwd {
             command.current_dir(cwd);
         }

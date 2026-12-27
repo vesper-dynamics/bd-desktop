@@ -21,7 +21,7 @@ cargo run --locked -- --panel --reserve --background
 
 Quit the shell with its own Quit shell button. No session files, login manager, wallpaper settings or existing compositor are changed or installed; the optional wallpaper is only a temporary Wayland background surface.
 
-Catalog reads the XDG application roots and applies precedence, hidden flags and common Exec field codes from the [Desktop Entry specification](https://specifications.freedesktop.org/desktop-entry/latest-single/). The launcher uses literal argv without adding a shell. Unsupported entries are disabled. Local PNG/SVG icons use BD_ICON_THEME with inherited theme and hicolor/pixmaps fallback. Terminal entries remain disabled unless explicitly configured. Localized labels, D-Bus activation, interactive task/workspace controls, status notifier and other desktop services are not complete.
+Catalog reads the XDG application roots and applies precedence, hidden flags and common Exec field codes from the [Desktop Entry specification](https://specifications.freedesktop.org/desktop-entry/latest-single/). The launcher uses literal argv without adding a shell. Unsupported entries are disabled. Local PNG/SVG icons use BD_ICON_THEME with inherited theme and hicolor/pixmaps fallback. Terminal entries remain disabled unless explicitly configured. Localized labels, D-Bus activation, status notifier and other desktop services are not complete.
 
 `./scripts/check` validates synthetic discovery, argument parsing, selection/approval, strict linting and a private headless render. No real installed application is launched by tests.
 
@@ -43,7 +43,7 @@ Start the nested compositor first and use the socket it prints, for example:
 WAYLAND_DISPLAY=bd-dragon-1 cargo run --locked -- --panel --reserve --live-tasks
 ```
 
-Live task titles are read only from that explicitly selected private nested socket, never from Plasma. Metadata updates atomically on protocol Done and disappears on Closed. This first task bar displays titles; clicking to focus/minimize and workspace pills await a restricted compositor control protocol.
+Live task titles are read only from that explicitly selected private nested socket, never from Plasma. Metadata updates atomically on protocol Done and disappears on Closed. The manually launched panel is read-only. When explicitly launched by bd-compositor with --shell-program, the private control capability enables task buttons and four workspace pills; the active window button minimizes, an inactive or minimized window button switches/restores focus.
 
 Up/Down navigates enabled results; Enter previews then a separate Enter confirms, Escape cancels the preview or closes the launcher. An opt-in `--single-enter` launches directly on Enter. Holding Enter never repeatedly launches. To enable terminal entries, configure a terminal executable and any literal prefix arguments:
 
@@ -54,3 +54,5 @@ cargo run --locked -- --launcher --terminal-program konsole --terminal-arg -e
 ```
 
 The command preview includes the terminal, original argv and declared working directory; no shell is added. The actual desktop and terminal applications remain responsible for their own behavior. Icon lookup stays local and bounded.
+
+For the interactive panel, build this project and run the cooperating-shell example in [bd-compositor](https://github.com/vesper-dynamics/bd-compositor#cooperating-shell-with-live-task-controls). Ordinary nested applications never inherit the shell control capability from the launcher. No control request is produced by a snapshot, search, or passive observation. The integration map's optional nested smoke test verified both a real GPUI window and mapped panel plus the compositor controls in a separate virtual KWin session.

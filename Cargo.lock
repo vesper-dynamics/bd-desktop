@@ -551,6 +551,8 @@ dependencies = [
  "bd-search",
  "gpui",
  "gpui_platform",
+ "serde",
+ "serde_json",
  "tempfile",
  "wayland-client",
  "wayland-protocols",

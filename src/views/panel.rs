@@ -18,6 +18,7 @@ struct Panel {
     status: String,
     tasks: Option<crate::live_tasks::LiveTasks>,
     single_enter: bool,
+    control: Option<crate::shell_control::ShellControl>,
 }
 impl Panel {
     fn open_launcher(&mut self, cx: &mut Context<Self>) {
@@ -59,6 +60,110 @@ impl Panel {
         })
         .detach();
     }
+    fn task_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::shell_control::Action;
+        let Some(tasks) = &self.tasks else {
+            return div()
+                .flex_1()
+                .overflow_hidden()
+                .child(if self.status.is_empty() {
+                    "Baby Dragon".into()
+                } else {
+                    self.status.clone()
+                });
+        };
+        let snapshot = tasks.snapshot();
+        if !snapshot.status.is_empty() {
+            return div().flex_1().overflow_hidden().child(snapshot.status);
+        }
+        let control = self.control.as_ref().map(|client| client.snapshot());
+        let available = control.as_ref().filter(|state| state.ok);
+        let mut strip = row().flex_1().overflow_hidden().gap_1();
+        if let Some(state) = available {
+            for index in 0..4 {
+                strip = strip.child(div().id(("workspace", index)).child(action_button(
+                    "switch",
+                    format!("{}", index + 1),
+                    if state.workspace == index {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    },
+                    ActionAvailability::Ready,
+                    cx.listener(move |panel, _, _, cx| {
+                        if let Some(control) = &panel.control
+                            && !control.send(Action::Workspace { index })
+                        {
+                            panel.status = "Control busy".into();
+                        }
+                        cx.notify();
+                    }),
+                )));
+            }
+        }
+        let count = snapshot.tasks.len();
+        let shown = count.min(5);
+        for (index, task) in snapshot.tasks.into_iter().take(shown).enumerate() {
+            let state = available.and_then(|snapshot| {
+                snapshot
+                    .windows
+                    .iter()
+                    .find(|window| window.id == task.identifier)
+            });
+            let title: String = if task.title.is_empty() {
+                task.app_id
+            } else {
+                task.title
+            }
+            .chars()
+            .take(24)
+            .collect();
+            let active = state.is_some_and(|state| state.active);
+            let id = task.identifier;
+            strip = strip.child(div().id(("task", index)).child(action_button(
+                "window",
+                title,
+                if active {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                },
+                if state.is_some() {
+                    ActionAvailability::Ready
+                } else {
+                    ActionAvailability::Disabled
+                },
+                cx.listener(move |panel, _, _, cx| {
+                    if let Some(control) = &panel.control
+                        && !control.send(if active {
+                            Action::Minimize { id: id.clone() }
+                        } else {
+                            Action::Activate { id: id.clone() }
+                        })
+                    {
+                        panel.status = "Control busy".into();
+                    }
+                    cx.notify();
+                }),
+            )));
+        }
+        if shown == 0 {
+            strip = strip.child("No open windows");
+        }
+        if count > shown {
+            strip = strip.child(format!("+{}", count - shown));
+        }
+        if snapshot.limited {
+            strip = strip.child("…");
+        }
+        if let Some(error) = control.and_then(|state| state.error) {
+            strip = strip.child(error);
+        }
+        if !self.status.is_empty() {
+            strip = strip.child(self.status.clone());
+        }
+        div().flex_1().overflow_hidden().child(strip)
+    }
 }
 impl gpui::Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -83,53 +188,7 @@ impl gpui::Render for Panel {
                 },
                 cx.listener(|panel, _, _, cx| panel.open_launcher(cx)),
             ))
-            .child(
-                div()
-                    .flex_1()
-                    .overflow_hidden()
-                    .child(if let Some(tasks) = &self.tasks {
-                        let snapshot = tasks.snapshot();
-                        if snapshot.status.is_empty() {
-                            let titles = snapshot
-                                .tasks
-                                .iter()
-                                .take(5)
-                                .map(|task| {
-                                    if task.title.is_empty() {
-                                        task.app_id.as_str()
-                                    } else {
-                                        task.title.as_str()
-                                    }
-                                })
-                                .collect::<Vec<_>>()
-                                .join("  |  ");
-                            format!(
-                                "{}{}{}",
-                                if titles.is_empty() {
-                                    "No open windows".into()
-                                } else {
-                                    titles
-                                },
-                                if snapshot.tasks.len() > 5 {
-                                    format!("  +{}", snapshot.tasks.len() - 5)
-                                } else {
-                                    String::new()
-                                },
-                                if snapshot.limited {
-                                    " (bounded list)"
-                                } else {
-                                    ""
-                                }
-                            )
-                        } else {
-                            snapshot.status
-                        }
-                    } else if self.status.is_empty() {
-                        "Baby Dragon".to_string()
-                    } else {
-                        self.status.clone()
-                    }),
-            )
+            .child(self.task_strip(cx))
             .child(format!(
                 "{:02}:{:02} UTC",
                 seconds / 3600,
@@ -265,6 +324,11 @@ pub fn open_panel_with_options(
                 status,
                 tasks,
                 single_enter,
+                control: if live_tasks {
+                    crate::shell_control::ShellControl::from_environment()
+                } else {
+                    None
+                },
             }
         })
     });

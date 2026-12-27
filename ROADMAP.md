@@ -5,7 +5,8 @@ Do not alter the host Plasma session. Keep service adapters independent, explici
 ## Nested shell
 - [x] Optional layer-shell panel, wallpaper and launcher; private headless rendering.
 - [x] Read-only live task list on an explicitly selected Baby Dragon nested display; private Wayland protocol snapshot tests.
-- [ ] Authorized task/window and workspace control protocol with focus, minimize and workspace pills; real nested graphical tests.
+- [x] Private opted-in shell control protocol with focus/minimize/restore and workspace pills; virtual KWin real GPUI panel and window integration smoke passed.
+- [ ] Manual real pointer/keyboard task button and workspace pill smoke.
 - [x] Local PNG/SVG icon theme lookup (configured theme, inheritance, hicolor/pixmaps fallback).
 - [x] Literal configured terminal wrapper for Terminal=true entries.
 - [x] Keyboard-first launcher with Up/Down, Enter preview and approval, Escape, opt-in single Enter.
