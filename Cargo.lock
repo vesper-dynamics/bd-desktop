@@ -523,9 +523,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "bd-collaboration"
+version = "0.5.0-dev"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bd-context"
+version = "0.5.0-dev"
+dependencies = [
+ "bd-praxis",
+ "bd-search",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bd-desktop"
 version = "0.5.0-dev"
 dependencies = [
+ "bd-collaboration",
+ "bd-context",
  "bd-gui",
  "bd-search",
  "gpui",
@@ -541,6 +562,13 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "bd-praxis"
+version = "0.5.0-dev"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

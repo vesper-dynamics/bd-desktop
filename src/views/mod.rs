@@ -1,4 +1,6 @@
 //! GPUI shell views. Only the host opens layer surfaces or launches applications.
+mod attention;
+pub use attention::{AttentionView, open_attention};
 mod launcher;
 mod panel;
 pub use launcher::LauncherView;

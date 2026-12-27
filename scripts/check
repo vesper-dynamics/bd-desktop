@@ -7,3 +7,4 @@ cargo test --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo run --locked --quiet -- --help >/dev/null
 env -u DISPLAY -u WAYLAND_DISPLAY cargo run --locked --quiet --example headless_check
+env -u DISPLAY -u WAYLAND_DISPLAY cargo run --locked --quiet --example attention_check

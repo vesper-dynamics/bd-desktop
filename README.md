@@ -26,3 +26,11 @@ Catalog reads the XDG application roots and applies precedence, hidden flags and
 `./scripts/check` validates synthetic discovery, argument parsing, selection/approval, strict linting and a private headless render. No real installed application is launched by tests.
 
 See [the boundary](docs/architecture.md) and [verification](HANDOFF.md).
+
+## Attention preview
+
+```sh
+cargo run --locked -- --attention-preview
+```
+
+This synthetic window demonstrates a stable workspace profile, focus switching between coding and music, a compact working set, shared media control state, explicitly including another activity's context, and immersive mode that hides the edges without losing state. bd-collaboration owns the context windows and merges. bd-context checks scope and fits whole ranked groups to the working budget, preserving competing alternatives; the shell recomputes on events, focus changes and time ticks. It uses no model, private data, playback or process execution. Actual app focus events and cooperating application service adapters are future work.

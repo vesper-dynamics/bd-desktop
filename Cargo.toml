@@ -9,6 +9,8 @@ description = "Baby Dragon desktop shell on the shared GPUI foundation"
 [dependencies]
 bd-gui = { version = "=0.5.0-dev", path = "../bd-gui" }
 bd-search = { version = "=0.5.0-dev", path = "../bd-search" }
+bd-collaboration = { version = "=0.5.0-dev", path = "../bd-collaboration" }
+bd-context = { version = "=0.5.0-dev", path = "../bd-context" }
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit"] }
 

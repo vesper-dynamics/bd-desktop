@@ -8,3 +8,7 @@ bd-gui supplies visual components and window/layer requests; bd-desktop owns the
 - Future independent service adapters: task/window list, notifications, system tray, power/network/audio, settings and session management; add protocols and evidence incrementally.
 
 The first launcher reads common Desktop Entry fields. No implicit shell, file URL, network request, launch on search, session installation or root access. Layout and launch data are intentionally separate. The active shell session and compositor remain under the user's control.
+
+## Attention contract
+
+A stable profile is separate from activity history. Cooperating services provide scoped semantic events. A future host derives activity from actual app focus and authorizes relevant cross-activity merges; no inferred focus grants effect permissions. The preview uses synthetic events, actual ContextEngine windows/merges, and bd-context's scope and ranked compaction. Never save a compacted representation over source history. A central view and its compact peripheral counterpart share service state. Immersive mode hides periphery only.
