@@ -1,0 +1,240 @@
+//! Bounded, read-only application discovery. XDG paths are the only sources.
+mod exec;
+pub use exec::LaunchSpec;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
+
+/// A launcher's display row; unsupported entries are visible but not executable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Application {
+    /// Stable Desktop Entry file ID.
+    pub id: String,
+    /// Default (unlocalized) display label.
+    pub name: String,
+    /// Optional generic comment.
+    pub comment: String,
+    /// Entry source used for explicit launch preview.
+    pub source: PathBuf,
+    /// Parsed command or the reason it is unavailable.
+    pub launch: Result<LaunchSpec, &'static str>,
+}
+
+/// Catalog of entries sorted deterministically; lower XDG precedence is suppressed.
+#[derive(Debug, Clone, Default)]
+pub struct Catalog {
+    /// Visible application rows.
+    pub applications: Vec<Application>,
+    /// Number of entries skipped because reading or parsing was not possible.
+    pub skipped: usize,
+}
+
+const MAX_ENTRIES: usize = 8192;
+const MAX_BYTES: u64 = 64 * 1024;
+
+/// Resolve the user's XDG application roots, in precedence order.
+pub fn xdg_roots() -> Vec<PathBuf> {
+    let home = std::env::var_os("XDG_DATA_HOME")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")));
+    let system = std::env::var_os("XDG_DATA_DIRS")
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    home.into_iter()
+        .chain(std::env::split_paths(&system).filter(|p| p.is_absolute()))
+        .map(|path| path.join("applications"))
+        .collect()
+}
+
+/// Read only bounded Desktop Entry files under the supplied roots. Never execute them.
+pub fn discover(roots: &[PathBuf]) -> Catalog {
+    let mut catalog = Catalog::default();
+    let mut seen = BTreeSet::new();
+    let mut inspected = 0usize;
+    for root in roots {
+        let mut pending = vec![(root.clone(), 0usize)];
+        while let Some((dir, depth)) = pending.pop() {
+            if seen.len() >= MAX_ENTRIES || inspected >= MAX_ENTRIES * 4 {
+                break;
+            }
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut entries: Vec<_> = entries.flatten().take(MAX_ENTRIES).collect();
+            entries.sort_by_key(|entry| entry.file_name());
+            for entry in entries {
+                inspected += 1;
+                if seen.len() >= MAX_ENTRIES || inspected >= MAX_ENTRIES * 4 {
+                    break;
+                }
+                let path = entry.path();
+                let Ok(kind) = entry.file_type() else {
+                    catalog.skipped += 1;
+                    continue;
+                };
+                if kind.is_symlink() {
+                    continue;
+                }
+                if kind.is_dir() && depth < 8 {
+                    pending.push((path, depth + 1));
+                    continue;
+                }
+                if !kind.is_file() || path.extension().and_then(|e| e.to_str()) != Some("desktop") {
+                    continue;
+                }
+                let Some(id) = path
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(|p| p.to_str())
+                    .map(|p| p.replace('/', "-"))
+                else {
+                    catalog.skipped += 1;
+                    continue;
+                };
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                let read = (|| -> io::Result<String> {
+                    let mut content = String::new();
+                    fs::File::open(&path)?
+                        .take(MAX_BYTES + 1)
+                        .read_to_string(&mut content)?;
+                    if content.len() as u64 > MAX_BYTES {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "entry too large",
+                        ));
+                    }
+                    Ok(content)
+                })();
+                match read {
+                    Ok(content) => {
+                        if let Some(app) = parse_entry(&id, &path, &content) {
+                            catalog.applications.push(app);
+                        }
+                    }
+                    Err(_) => catalog.skipped += 1,
+                }
+            }
+        }
+    }
+    catalog.applications.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.id.cmp(&b.id))
+    });
+    catalog
+}
+
+/// Parse a single entry. Hidden entries and non-application types are omitted.
+pub fn parse_entry(id: &str, source: &Path, content: &str) -> Option<Application> {
+    let mut fields = BTreeMap::new();
+    let mut in_entry = false;
+    for line in content.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            if in_entry {
+                break;
+            }
+            in_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        if in_entry
+            && !line.starts_with('#')
+            && let Some((key, value)) = line.split_once('=')
+        {
+            fields.entry(key).or_insert(value);
+        }
+    }
+    let get = |key: &str| fields.get(key).copied();
+    if get("Type") != Some("Application")
+        || get("Hidden") == Some("true")
+        || get("NoDisplay") == Some("true")
+    {
+        return None;
+    }
+    if get("OnlyShowIn").is_some_and(|v| !v.split(';').any(|s| s == "BabyDragon"))
+        || get("NotShowIn").is_some_and(|v| v.split(';').any(|s| s == "BabyDragon"))
+    {
+        return None;
+    }
+    let name = decode(get("Name")?)?;
+    if name.trim().is_empty() || name.len() > 256 {
+        return None;
+    }
+    let comment = get("Comment")
+        .and_then(decode)
+        .filter(|s| s.len() <= 1024)
+        .unwrap_or_default();
+    let launch = if get("Terminal") == Some("true") {
+        Err("Terminal launch is not configured")
+    } else {
+        get("Exec")
+            .and_then(decode)
+            .ok_or("Missing or invalid Exec")
+            .and_then(|exec| {
+                exec::parse_exec(
+                    &exec,
+                    &name,
+                    get("Icon"),
+                    source,
+                    get("Path").and_then(decode).filter(|s| !s.is_empty()),
+                )
+            })
+            .and_then(|spec| {
+                if get("TryExec").is_some_and(|p| !executable_exists(p)) {
+                    Err("TryExec unavailable")
+                } else {
+                    Ok(spec)
+                }
+            })
+    };
+    Some(Application {
+        id: id.into(),
+        name,
+        comment,
+        source: source.to_path_buf(),
+        launch,
+    })
+}
+
+fn decode(value: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next()? {
+                's' => out.push(' '),
+                '\\' => out.push('\\'),
+                _ => return None,
+            }
+        } else if c.is_control() {
+            return None;
+        } else {
+            out.push(c);
+        }
+    }
+    Some(out)
+}
+
+fn executable_exists(name: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = |path: &Path| {
+        fs::metadata(path)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    if name.contains('/') {
+        return Path::new(name).is_absolute() && executable(Path::new(name));
+    }
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths)
+            .filter(|p| p.is_absolute())
+            .any(|p| executable(&p.join(name)))
+    })
+}

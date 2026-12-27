@@ -1,0 +1,23 @@
+[package]
+name = "bd-desktop"
+version = "0.5.0-dev"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Baby Dragon desktop shell on the shared GPUI foundation"
+
+[dependencies]
+bd-gui = { version = "=0.5.0-dev", path = "../bd-gui" }
+bd-search = { version = "=0.5.0-dev", path = "../bd-search" }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[profile.dev]
+debug = 0

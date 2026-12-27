@@ -1,0 +1,6 @@
+//! Modular Baby Dragon shell: read-only discovery, explicit launch policy,
+//! separate GPUI surfaces. No compositor or login-session setup here.
+#![deny(missing_docs)]
+pub mod catalog;
+pub mod state;
+pub mod views;

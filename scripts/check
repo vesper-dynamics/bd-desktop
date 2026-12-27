@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+cargo run --locked --quiet -- --help >/dev/null
+env -u DISPLAY -u WAYLAND_DISPLAY cargo run --locked --quiet --example headless_check

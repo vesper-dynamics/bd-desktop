@@ -1,0 +1,183 @@
+//! Search and explicit launch preview. Querying, selecting or closing does not spawn a process.
+use crate::{catalog::Catalog, state::Launcher};
+use bd_gui::{
+    ActionAvailability, ButtonVariant, Role, TextField, action_button, banner, card, color,
+    keyboard_group, row,
+};
+use gpui::{
+    Context, Entity, Focusable, SharedString, UniformListScrollHandle, Window, div, prelude::*, px,
+    uniform_list,
+};
+
+/// Window or embedded launcher backed by the same pure state model.
+pub struct LauncherView {
+    state: Launcher,
+    search: Entity<TextField>,
+    status: String,
+    scroll: UniformListScrollHandle,
+    allow_launch: bool,
+}
+
+impl LauncherView {
+    /// Build a launcher over a previously read catalog; demo mode cannot spawn.
+    pub fn new(
+        catalog: Catalog,
+        allow_launch: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = cx.new(|cx| {
+            TextField::new("Applications", "Search applications…", "", 1024, cx).unwrap()
+        });
+        let focus = search.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.observe(&search, |view, field, cx| {
+            view.state.search(field.read(cx).text());
+            view.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+            cx.notify();
+        })
+        .detach();
+        Self {
+            state: Launcher::new(catalog),
+            search,
+            status: String::new(),
+            scroll: UniformListScrollHandle::new(),
+            allow_launch,
+        }
+    }
+    fn launch(&mut self, cx: &mut Context<Self>) {
+        if !self.allow_launch {
+            return;
+        }
+        if let Some(preview) = self.state.take_launch() {
+            self.status = match preview.command.launch() {
+                Ok(()) => format!("Started {}", preview.name),
+                Err(e) => format!("Could not launch {}: {e}", preview.name),
+            };
+            cx.notify();
+        }
+    }
+}
+
+impl gpui::Render for LauncherView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let host = cx.entity();
+        keyboard_group(div())
+            .size_full()
+            .flex()
+            .flex_col()
+            .p_4()
+            .gap_3()
+            .bg(bd_gui::canvas_bg())
+            .text_color(color(Role::Body))
+            .child(
+                row()
+                    .child(div().flex_1().text_size(px(18.)).child("Applications"))
+                    .child(action_button(
+                        "close-launcher",
+                        "Close",
+                        ButtonVariant::Secondary,
+                        ActionAvailability::Ready,
+                        |_, window, _| window.remove_window(),
+                    )),
+            )
+            .child(self.search.clone())
+            .when_some(self.state.error.as_ref(), |view, error| {
+                view.child(banner(error.clone(), Role::Error))
+            })
+            .child(
+                div().flex_1().min_h(px(80.)).child(
+                    uniform_list(
+                        "applications",
+                        self.state.visible.len(),
+                        move |range, _, cx| {
+                            let view = host.read(cx);
+                            range
+                                .map(|row_index| {
+                                    let index = view.state.visible[row_index];
+                                    let app = &view.state.catalog.applications[index];
+                                    let clicked = host.clone();
+                                    div()
+                                        .id(("application-row", index))
+                                        .h(px(42.))
+                                        .px_2()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div().flex_1().min_w(px(80.)).overflow_hidden().child(
+                                                SharedString::from(match &app.launch {
+                                                    Ok(_) => app.name.clone(),
+                                                    Err(reason) => {
+                                                        format!("{} · {reason}", app.name)
+                                                    }
+                                                }),
+                                            ),
+                                        )
+                                        .child(action_button(
+                                            "preview",
+                                            "Preview",
+                                            ButtonVariant::Secondary,
+                                            if app.launch.is_ok() {
+                                                ActionAvailability::Ready
+                                            } else {
+                                                ActionAvailability::Disabled
+                                            },
+                                            move |_, _, cx| {
+                                                clicked.update(cx, |view, cx| {
+                                                    view.state.preview(index);
+                                                    cx.notify();
+                                                });
+                                            },
+                                        ))
+                                })
+                                .collect()
+                        },
+                    )
+                    .track_scroll(&self.scroll)
+                    .size_full(),
+                ),
+            )
+            .when_some(self.state.pending.as_ref(), |view, pending| {
+                view.child(
+                    card()
+                        .p_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(format!("Launch {}", pending.name))
+                        .child(div().text_size(px(11.)).child(pending.command.preview()))
+                        .child(
+                            row()
+                                .justify_end()
+                                .child(action_button(
+                                    "cancel-preview",
+                                    "Cancel",
+                                    ButtonVariant::Secondary,
+                                    ActionAvailability::Ready,
+                                    cx.listener(|view, _, _, cx| {
+                                        view.state.pending = None;
+                                        cx.notify();
+                                    }),
+                                ))
+                                .child(action_button(
+                                    "apply-launch",
+                                    "Launch selected",
+                                    ButtonVariant::Primary,
+                                    if self.allow_launch {
+                                        ActionAvailability::Ready
+                                    } else {
+                                        ActionAvailability::Disabled
+                                    },
+                                    cx.listener(|view, _, _, cx| view.launch(cx)),
+                                )),
+                        ),
+                )
+            })
+            .child(div().text_size(px(12.)).child(if self.allow_launch {
+                self.status.clone()
+            } else {
+                "Synthetic demo: application execution disabled.".into()
+            }))
+    }
+}

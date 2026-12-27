@@ -1,0 +1,237 @@
+//! Named desktop surfaces and explicit shell controls. No session or display settings are changed.
+use super::LauncherView;
+use crate::catalog::{Application, Catalog, LaunchSpec, discover, xdg_roots};
+use bd_gui::{
+    ActionAvailability, AppWindowSpec, ButtonVariant, DesktopRole, DesktopSurface, Edge,
+    LogicalSize, Role, action_button, color, keyboard_group, row,
+};
+use gpui::{App, Context, Window, WindowHandle, div, prelude::*, px};
+use std::{
+    rc::Rc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+struct Panel {
+    catalog: Rc<Catalog>,
+    launcher: Option<WindowHandle<LauncherView>>,
+    opening: bool,
+    status: String,
+}
+impl Panel {
+    fn open_launcher(&mut self, cx: &mut Context<Self>) {
+        if self.opening {
+            return;
+        }
+        if let Some(existing) = self.launcher.take()
+            && existing
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+        {
+            self.launcher = Some(existing);
+            return;
+        }
+        let catalog = (*self.catalog).clone();
+        let options = DesktopSurface::new(
+            "org.babydragon.launcher",
+            DesktopRole::Launcher(LogicalSize::new(540., 460.).unwrap()),
+        )
+        .unwrap()
+        .options(None)
+        .unwrap();
+        self.opening = true;
+        let opening = cx.open_window(options, move |window, cx| {
+            window.set_window_title("Baby Dragon launcher");
+            cx.new(|cx| LauncherView::new(catalog, true, window, cx))
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = opening.await;
+            let _ = weak.update(cx, |panel, cx| {
+                panel.opening = false;
+                match result {
+                    Ok(handle) => panel.launcher = Some(handle),
+                    Err(e) => panel.status = format!("Launcher unavailable: {e}"),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+impl gpui::Render for Panel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            % 86400;
+        keyboard_group(row())
+            .size_full()
+            .px_3()
+            .bg(color(Role::Panel))
+            .text_color(color(Role::Body))
+            .child(action_button(
+                "launcher",
+                "Applications",
+                ButtonVariant::Primary,
+                if self.opening {
+                    ActionAvailability::Busy
+                } else {
+                    ActionAvailability::Ready
+                },
+                cx.listener(|panel, _, _, cx| panel.open_launcher(cx)),
+            ))
+            .child(div().flex_1().child(if self.status.is_empty() {
+                "Baby Dragon".to_string()
+            } else {
+                self.status.clone()
+            }))
+            .child(format!(
+                "{:02}:{:02} UTC",
+                seconds / 3600,
+                (seconds % 3600) / 60
+            ))
+            .child(action_button(
+                "close-panel",
+                "Quit shell",
+                ButtonVariant::Secondary,
+                ActionAvailability::Ready,
+                |_, _, cx| cx.quit(),
+            ))
+    }
+}
+
+struct Wallpaper;
+impl gpui::Render for Wallpaper {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(bd_gui::canvas_bg())
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(color(Role::Accent))
+            .text_size(px(38.))
+            .child("Baby Dragon")
+    }
+}
+
+/// Ordinary preview window over synthetic applications. It cannot launch processes.
+pub fn open_preview(cx: &mut App) {
+    let catalog = Catalog {
+        applications: ["Synweft", "Weft", "Spool", "MP3 Diags"]
+            .into_iter()
+            .map(|name| Application {
+                id: name.into(),
+                name: name.into(),
+                comment: "Synthetic preview".into(),
+                source: Default::default(),
+                launch: Ok(LaunchSpec {
+                    program: name.to_lowercase(),
+                    args: Vec::new(),
+                    cwd: None,
+                }),
+            })
+            .collect(),
+        skipped: 0,
+    };
+    let opening = cx.open_window(
+        AppWindowSpec::standard("org.babydragon.desktop.preview")
+            .unwrap()
+            .options(cx, None),
+        move |window, cx| {
+            window.set_window_title("Baby Dragon desktop preview");
+            cx.new(|cx| LauncherView::new(catalog, false, window, cx))
+        },
+    );
+    cx.spawn(async move |cx| match opening.await {
+        Ok(_) => cx.update(|cx| cx.activate(true)),
+        Err(e) => {
+            eprintln!("{e}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+}
+
+/// Explicit request for an actual panel on the currently selected Wayland output.
+/// Reserves space only when the caller explicitly asks.
+pub fn open_panel(cx: &mut App, reserve: bool) {
+    let catalog = Rc::new(discover(&xdg_roots()));
+    let options = DesktopSurface::new(
+        "org.babydragon.panel",
+        DesktopRole::Panel {
+            edge: Edge::Top,
+            thickness: 44.,
+            reserve_space: reserve,
+        },
+    )
+    .unwrap()
+    .options(None)
+    .unwrap();
+    let opening = cx.open_window(options, move |_, cx| {
+        cx.new(|cx| {
+            cx.spawn(async move |weak, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(15))
+                        .await;
+                    if weak.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            Panel {
+                catalog,
+                launcher: None,
+                opening: false,
+                status: String::new(),
+            }
+        })
+    });
+    cx.spawn(async move |cx| {
+        if let Err(e) = opening.await {
+            eprintln!("Panel unavailable: {e}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+}
+
+/// Explicit passive wallpaper layer for development; no settings are stored.
+pub fn open_wallpaper(cx: &mut App) {
+    let options = DesktopSurface::new("org.babydragon.wallpaper", DesktopRole::Background)
+        .unwrap()
+        .options(None)
+        .unwrap();
+    let opening = cx.open_window(options, |_, cx| cx.new(|_| Wallpaper));
+    cx.spawn(async move |cx| {
+        if let Err(e) = opening.await {
+            eprintln!("Wallpaper unavailable: {e}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+}
+
+/// Open the real installed-application launcher in an ordinary window.
+pub fn open_launcher_window(cx: &mut App) {
+    let catalog = discover(&xdg_roots());
+    let opening = cx.open_window(
+        AppWindowSpec::standard("org.babydragon.launcher.window")
+            .unwrap()
+            .options(cx, None),
+        move |window, cx| {
+            window.set_window_title("Baby Dragon applications");
+            cx.new(|cx| LauncherView::new(catalog, true, window, cx))
+        },
+    );
+    cx.spawn(async move |cx| match opening.await {
+        Ok(_) => cx.update(|cx| cx.activate(true)),
+        Err(e) => {
+            eprintln!("{e}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+}
