@@ -4,10 +4,20 @@ fn main() {
     let raw: Vec<_> = std::env::args().skip(1).collect();
     let mut args = Vec::new();
     let mut terminal_program = None;
+    let mut theme = None;
     let mut terminal_args = Vec::new();
     let mut iter = raw.into_iter();
     while let Some(flag) = iter.next() {
         match flag.as_str() {
+            "--theme" if theme.is_none() => {
+                theme = iter
+                    .next()
+                    .and_then(|name| bd_gui::DesktopTheme::from_id(&name));
+                if theme.is_none() {
+                    eprintln!("Unknown or missing theme; use --help");
+                    std::process::exit(2);
+                }
+            }
             "--terminal-program" if terminal_program.is_none() => {
                 let Some(program) = iter.next() else {
                     eprintln!("Missing terminal program");
@@ -35,6 +45,10 @@ fn main() {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "bd-desktop [--attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a wallpaper layer. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries."
+        );
+        println!(
+            "--theme NAME selects a color palette: {}",
+            bd_gui::DesktopTheme::ALL.map(|theme| theme.id()).join(", ")
         );
         return;
     }
@@ -68,6 +82,7 @@ fn main() {
         eprintln!("--live-tasks requires explicitly selecting a bd-dragon nested display");
         std::process::exit(2);
     }
+    bd_gui::set_theme(theme.unwrap_or_default());
     bd_gui::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

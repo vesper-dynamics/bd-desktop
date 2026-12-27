@@ -56,3 +56,5 @@ cargo run --locked -- --launcher --terminal-program konsole --terminal-arg -e
 The command preview includes the terminal, original argv and declared working directory; no shell is added. The actual desktop and terminal applications remain responsible for their own behavior. Icon lookup stays local and bounded.
 
 For the interactive panel, build this project and run the cooperating-shell example in [bd-compositor](https://github.com/vesper-dynamics/bd-compositor#cooperating-shell-with-live-task-controls). Ordinary nested applications never inherit the shell control capability from the launcher. No control request is produced by a snapshot, search, or passive observation. The integration map's optional nested smoke test verified both a real GPUI window and mapped panel plus the compositor controls in a separate virtual KWin session.
+
+Use `--theme ocean` (or any name listed by `--help`) to select the shared palette for the panel, launcher or preview without changing the host desktop.
