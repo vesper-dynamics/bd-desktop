@@ -279,6 +279,9 @@ pub fn open_preview(cx: &mut App) {
                 id: name.into(),
                 name: name.into(),
                 comment: "Synthetic preview".into(),
+                generic_name: String::new(),
+                keywords: String::new(),
+                categories: String::new(),
                 source: Default::default(),
                 icon: None,
                 launch: Ok(LaunchSpec {

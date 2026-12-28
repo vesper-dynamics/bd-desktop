@@ -39,7 +39,14 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| {
-            TextField::new("Applications", "Search applications…", "", 1024, cx).unwrap()
+            TextField::new(
+                "Applications",
+                "Search name, keyword or category…",
+                "",
+                1024,
+                cx,
+            )
+            .unwrap()
         });
         let focus = search.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
@@ -197,14 +204,37 @@ impl gpui::Render for LauncherView {
                                                 ),
                                         )
                                         .child(
-                                            div().flex_1().min_w(px(80.)).overflow_hidden().child(
-                                                SharedString::from(match &app.launch {
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(80.))
+                                                .overflow_hidden()
+                                                .flex()
+                                                .flex_col()
+                                                .child(SharedString::from(match &app.launch {
                                                     Ok(_) => app.name.clone(),
                                                     Err(reason) => {
                                                         format!("{} · {reason}", app.name)
                                                     }
-                                                }),
-                                            ),
+                                                }))
+                                                .when(
+                                                    !app.generic_name.is_empty()
+                                                        || !app.comment.is_empty(),
+                                                    |name| {
+                                                        name.child(
+                                                            div()
+                                                                .text_size(px(11.))
+                                                                .text_color(color(Role::Muted))
+                                                                .overflow_hidden()
+                                                                .child(SharedString::from(
+                                                                    if app.generic_name.is_empty() {
+                                                                        app.comment.clone()
+                                                                    } else {
+                                                                        app.generic_name.clone()
+                                                                    },
+                                                                )),
+                                                        )
+                                                    },
+                                                ),
                                         )
                                         .child(action_button(
                                             "preview",

@@ -105,3 +105,20 @@ a palette atomically saves the shared settings and updates watching GUI apps
 `nested-desktop shared bottom` follows the saved palette on startup.
 An explicit palette argument or `--theme` is an initial local preview, which
 does not rewrite the shared selection; future shared changes are still followed.
+
+### Launcher search
+
+The launcher ranks structured Desktop Entry metadata through bd-search.
+Ordinary fuzzy queries search all fields, with display names ranked above
+generic type, keywords, categories, comments and desktop IDs. Quoted phrases
+match contiguous text; fields can be scoped by name:
+
+- `mp3 player` searches across metadata fields.
+- `keyword:mp3 !category:Utility` keeps MP3-related apps out of Utility.
+- `type:"Tag Editor"` searches the generic application type.
+- `name:"Music Library"`, `comment:audio`, and `id:org.example` narrow the scope.
+
+Unknown field names or malformed expressions produce an error and no results.
+Changing a query clears any pending launch preview. No process is spawned by
+search, highlighting, or navigating a result; the existing explicit launch
+confirmation remains in control.

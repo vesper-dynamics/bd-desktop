@@ -155,3 +155,52 @@ fn configured_terminal_wraps_literal_argv() {
     assert_eq!(command.args, ["-e", "app", "a b; literal"]);
     assert_eq!(command.cwd.as_deref(), Some("/synthetic"));
 }
+
+#[test]
+fn structured_launcher_queries_rank_and_filter_desktop_metadata() {
+    let source = Path::new("/synthetic/example.desktop");
+    let app = |id, name, metadata: &str| {
+        parse_entry(id, source, &(entry(name, "fixture") + metadata)).unwrap()
+    };
+    let catalog = Catalog {
+        applications: vec![
+            app(
+                "audio-player.desktop",
+                "Music Library",
+                "GenericName=Audio Player\nKeywords=mp3;album;rock\\;roll;\nCategories=AudioVideo;Player;\nComment=Play your collection\n",
+            ),
+            app(
+                "audio-editor.desktop",
+                "Music Editor",
+                "GenericName=Tag Editor\nKeywords=mp3;metadata;\nCategories=AudioVideo;Utility;\nComment=Repair tags\n",
+            ),
+            app(
+                "music-library-tool.desktop",
+                "Other Tool",
+                "Comment=Music Library\nCategories=Utility;\n",
+            ),
+        ],
+        skipped: 0,
+    };
+    assert_eq!(catalog.applications[0].keywords, "mp3 album rock;roll");
+    assert_eq!(catalog.applications[0].categories, "AudioVideo Player");
+    let mut launcher = Launcher::new(catalog);
+    launcher.search("\"Music Library\"");
+    assert_eq!(
+        launcher.visible,
+        [0, 2],
+        "name should rank ahead of comment"
+    );
+    launcher.search("keyword:mp3 !category:Utility");
+    assert_eq!(launcher.visible, [0]);
+    launcher.search("type:\"Tag Editor\" keyword:metadata");
+    assert_eq!(launcher.visible, [1]);
+    launcher.search("id:audio-editor");
+    assert_eq!(launcher.visible, [1]);
+    launcher.preview(1);
+    assert!(launcher.pending.is_some());
+    launcher.search("unknown:music");
+    assert!(launcher.error.is_some());
+    assert!(launcher.visible.is_empty() && launcher.pending.is_none());
+    assert!(launcher.take_launch().is_none());
+}

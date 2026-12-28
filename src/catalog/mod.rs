@@ -21,6 +21,12 @@ pub struct Application {
     pub name: String,
     /// Optional generic comment.
     pub comment: String,
+    /// Generic application type from the Desktop Entry.
+    pub generic_name: String,
+    /// Search keywords from bounded semicolon-separated Desktop Entry metadata.
+    pub keywords: String,
+    /// Desktop Entry categories, searchable separately from labels.
+    pub categories: String,
     /// Entry source used for explicit launch preview.
     pub source: PathBuf,
     /// Optional XDG icon name or local image path.
@@ -194,6 +200,16 @@ pub fn parse_entry_with_terminal(
         .and_then(decode)
         .filter(|s| s.len() <= 1024)
         .unwrap_or_default();
+    let generic_name = get("GenericName")
+        .and_then(decode)
+        .filter(|s| s.len() <= 256)
+        .unwrap_or_default();
+    let keywords = get("Keywords")
+        .and_then(decode_search_list)
+        .unwrap_or_default();
+    let categories = get("Categories")
+        .and_then(decode_search_list)
+        .unwrap_or_default();
     let needs_terminal = get("Terminal") == Some("true");
     let launch = if needs_terminal && terminal.is_none() {
         Err("Terminal launch is not configured")
@@ -226,6 +242,9 @@ pub fn parse_entry_with_terminal(
         id: id.into(),
         name,
         comment,
+        generic_name,
+        keywords,
+        categories,
         source: source.to_path_buf(),
         icon: get("Icon")
             .and_then(decode)
@@ -253,6 +272,31 @@ fn decode(value: &str) -> Option<String> {
     Some(out)
 }
 
+// XDG list fields use semicolon separators, with escaped semicolons
+// representing literal characters. Flatten only confirmed metadata for search;
+// never feed the strings into the executable parser.
+fn decode_search_list(value: &str) -> Option<String> {
+    if value.len() > 2048 {
+        return None;
+    }
+    let mut result = String::new();
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        let decoded = match c {
+            ';' => ' ',
+            '\\' => match chars.next()? {
+                's' => ' ',
+                ';' => ';',
+                '\\' => '\\',
+                _ => return None,
+            },
+            c if c.is_control() => return None,
+            c => c,
+        };
+        result.push(decoded);
+    }
+    Some(result.trim().to_owned())
+}
 fn executable_exists(name: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
     let executable = |path: &Path| {

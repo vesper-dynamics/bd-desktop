@@ -1,6 +1,46 @@
 //! Pure launcher state. Search and selection never launch; approval consumes a
 //! frozen application identity and command once.
 use crate::catalog::{Application, Catalog, LaunchSpec};
+use bd_search::{FieldQuery, FieldSpec};
+
+const SEARCH_FIELDS: [FieldSpec<'static>; 6] = [
+    FieldSpec {
+        name: "name",
+        penalty: 0,
+    },
+    FieldSpec {
+        name: "type",
+        penalty: 256,
+    },
+    FieldSpec {
+        name: "keyword",
+        penalty: 1024,
+    },
+    FieldSpec {
+        name: "category",
+        penalty: 4096,
+    },
+    FieldSpec {
+        name: "comment",
+        penalty: 4096,
+    },
+    FieldSpec {
+        name: "id",
+        penalty: 8192,
+    },
+];
+
+fn search_values(app: &Application) -> [Option<&str>; 6] {
+    [
+        app.name.as_str(),
+        app.generic_name.as_str(),
+        app.keywords.as_str(),
+        app.categories.as_str(),
+        app.comment.as_str(),
+        app.id.as_str(),
+    ]
+    .map(|text| (!text.is_empty()).then_some(text))
+}
 
 /// Typed, explicit launch preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,13 +80,13 @@ impl Launcher {
         this.search("");
         this
     }
-    /// Search names and comments using bounded Baby Dragon fuzzy queries.
+    /// Rank structured desktop metadata with the shared field-aware search engine.
     pub fn search(&mut self, filter: &str) {
         self.pending = None;
         self.selected = None;
         self.error = None;
         self.visible.clear();
-        let query = match bd_search::Query::parse(filter) {
+        let query = match FieldQuery::parse(filter, &SEARCH_FIELDS) {
             Ok(q) => q,
             Err(e) => {
                 self.error = Some(e.into());
@@ -58,11 +98,7 @@ impl Launcher {
             .applications
             .iter()
             .enumerate()
-            .filter_map(|(i, a)| {
-                query
-                    .find(&format!("{} {}", a.name, a.comment))
-                    .map(|m| (m.cost, i))
-            })
+            .filter_map(|(i, a)| query.find(&search_values(a)).map(|m| (m.cost, i)))
             .collect::<Vec<_>>();
         hits.sort_unstable();
         self.visible = hits.into_iter().map(|(_, i)| i).collect();
