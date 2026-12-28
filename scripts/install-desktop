@@ -21,7 +21,9 @@ id=org.babydragon.launcher.window
 }
 install -D -m 755 "$binary" "$prefix/bin/bd-desktop"
 install -D -m 644 "$root/assets/$id.desktop" "$prefix/share/applications/$id.desktop"
-# Approved matching art can be supplied in the standard hicolor asset layout.
+# Repo-native vector fallback; approved matching raster art takes priority for
+# its explicitly provided sizes.
+install -D -m 644 "$root/assets/icons/hicolor/scalable/apps/$id.svg" "$prefix/share/icons/hicolor/scalable/apps/$id.svg"
 for icon in "$root"/assets/icons/hicolor/*/apps/"$id.png"; do
     [ -f "$icon" ] || continue
     size=$(basename "$(dirname "$(dirname "$icon")")")

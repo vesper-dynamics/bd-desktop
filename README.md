@@ -1,6 +1,12 @@
 # bd-desktop
 
-An independent Baby Dragon desktop shell built on bd-gui. Its first checkpoint provides a Wayland edge panel, optional wallpaper, ordinary standalone launcher and a layer-based launcher with read-only XDG discovery and fuzzy search. Applications are launched only after selecting an explicit command preview and pressing Launch.
+<img align="right" src="assets/repo-mark.svg" width="96" height="96" alt="Baby Dragon desktop panel mark">
+
+**A native Rust desktop shell with a keyboard-first launcher and cooperating Wayland panel.**
+
+Baby Dragon provides a top or bottom startbar, workspace and live task controls, optional wallpaper, ranked XDG application discovery, shared theme selection, private notifications, system tray, status and Now Playing. Search never launches an application; a separate preview/Launch is the default, with deliberate single-Enter mode optional.
+
+[Try the shell](#try-it) · [Search syntax](#launcher-search) · [Now Playing](#now-playing) · [Architecture](docs/architecture.md) · [Verification](HANDOFF.md)
 
 ## Try it
 
@@ -21,7 +27,7 @@ cargo run --locked -- --panel --reserve --background
 
 Quit the shell with its own Quit shell button. No session files, login manager, wallpaper settings or existing compositor are changed or installed; the optional wallpaper is only a temporary Wayland background surface.
 
-Catalog reads the XDG application roots and applies precedence, hidden flags and common Exec field codes from the [Desktop Entry specification](https://specifications.freedesktop.org/desktop-entry/latest-single/). The launcher uses literal argv without adding a shell. Unsupported entries are disabled. Local PNG/SVG icons use BD_ICON_THEME with inherited theme and hicolor/pixmaps fallback. Terminal entries remain disabled unless explicitly configured. Localized labels, D-Bus activation, status notifier and other desktop services are not complete.
+Catalog reads the XDG application roots and applies precedence, hidden flags and common Exec field codes from the [Desktop Entry specification](https://specifications.freedesktop.org/desktop-entry/latest-single/). The launcher uses literal argv without adding a shell. Unsupported entries are disabled. Local PNG/SVG icons use BD_ICON_THEME with inherited theme and hicolor/pixmaps fallback. Terminal entries remain disabled unless explicitly configured. Localized labels and D-Bus application activation are not complete; the private-session StatusNotifier tray, notifications and status adapters are available only when explicitly configured.
 
 `./scripts/check` validates synthetic discovery, argument parsing, selection/approval, strict linting and a private headless render. No real installed application is launched by tests.
 
@@ -163,3 +169,5 @@ checking the unique owner, playback status and track identity. A changed
 track, replaced player, unavailable command or busy queue cannot replay a
 stale effect. Metadata titles are display-only, not parsed as file or shell
 commands. The test uses a disposable private bus and synthetic metadata.
+
+The repository mark is a scalable interim launcher icon; staged installations retain approved raster icons at their supplied sizes when available. It is not the missing Concept B artwork. Nothing is installed into the host automatically.

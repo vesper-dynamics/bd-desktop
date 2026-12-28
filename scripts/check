@@ -34,6 +34,8 @@ entry="$package/share/applications/org.babydragon.launcher.window.desktop"
 cmp assets/org.babydragon.launcher.window.desktop "$entry"
 grep -Fx 'Exec=bd-desktop --launcher' "$entry" >/dev/null
 grep -Fx 'StartupWMClass=org.babydragon.launcher.window' "$entry" >/dev/null
+grep -Fx 'Icon=org.babydragon.launcher.window' "$entry" >/dev/null
+cmp assets/icons/hicolor/scalable/apps/org.babydragon.launcher.window.svg "$package/share/icons/hicolor/scalable/apps/org.babydragon.launcher.window.svg"
 if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "$entry"
 fi
