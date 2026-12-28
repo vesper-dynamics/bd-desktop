@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Baby Dragon Launcher
+GenericName=Application Launcher
+Comment=Find and explicitly launch installed applications
+Exec=bd-desktop --launcher
+TryExec=bd-desktop
+Icon=system-search
+Terminal=false
+Categories=System;
+StartupWMClass=org.babydragon.launcher.window
+Keywords=launcher;applications;search;desktop;

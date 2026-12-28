@@ -24,3 +24,16 @@ for opt in --notifications --tray --audio-controls; do
         exit 1
     fi
 done
+
+# Stage packaging in a private directory; verify no host paths are needed.
+package=$(mktemp -d /tmp/bd-desktop-package.XXXXXX)
+trap 'rm -rf "$package"' EXIT
+./scripts/install-desktop "$package" debug
+test -x "$package/bin/bd-desktop"
+entry="$package/share/applications/org.babydragon.launcher.window.desktop"
+cmp assets/org.babydragon.launcher.window.desktop "$entry"
+grep -Fx 'Exec=bd-desktop --launcher' "$entry" >/dev/null
+grep -Fx 'StartupWMClass=org.babydragon.launcher.window' "$entry" >/dev/null
+if command -v desktop-file-validate >/dev/null 2>&1; then
+    desktop-file-validate "$entry"
+fi

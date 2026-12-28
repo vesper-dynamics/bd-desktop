@@ -122,3 +122,30 @@ Unknown field names or malformed expressions produce an error and no results.
 Changing a query clears any pending launch preview. No process is spawned by
 search, highlighting, or navigating a result; the existing explicit launch
 confirmation remains in control.
+
+## Desktop entry and packaging
+
+The standalone launcher has an XDG application entry. Its desktop ID matches
+its existing ordinary-window application ID (`org.babydragon.launcher.window`).
+It does **not** start a panel, compositor, or login session.
+
+Build the executable, then explicitly choose a staging prefix:
+
+```sh
+cargo build --release --locked
+./scripts/install-desktop /tmp/bd-desktop-package release
+# Optional per-user installation when desired:
+# ./scripts/install-desktop "$HOME/.local" release
+```
+
+The prefix contains `bin/bd-desktop` and
+`share/applications/org.babydragon.launcher.window.desktop`. The installed
+binary must be on PATH and the prefix's share directory in the desktop's XDG
+data roots. No files are installed by building or running the check script.
+
+Until the original matching Baby Dragon flame artwork is available here, the
+entry uses the theme's standard `system-search` icon, not a new mascot. To
+wire the approved artwork, place its PNG sizes under
+`assets/icons/hicolor/<size>/apps/org.babydragon.launcher.window.png` and
+set the entry's Icon to `org.babydragon.launcher.window`. The packaging helper
+then stages those files with the entry.
