@@ -16,6 +16,8 @@ use std::{
 pub enum Action {
     /// Query current compositor state.
     Snapshot,
+    /// Consume queued deliberate compositor hardware media keys.
+    PollMedia,
     /// Restore and activate this stable window ID.
     Activate {
         /// Foreign-toplevel identifier.
@@ -50,6 +52,16 @@ pub struct WindowState {
     /// Whether currently selected in the active workspace.
     pub active: bool,
 }
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MediaKey {
+    Toggle,
+    Pause,
+    Previous,
+    Next,
+    Stop,
+}
+
 /// Most recent response from the private compositor channel.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct ControlSnapshot {
@@ -61,6 +73,8 @@ pub struct ControlSnapshot {
     pub windows: Vec<WindowState>,
     /// Error without secret or raw payload details.
     pub error: Option<String>,
+    #[serde(default)]
+    pub(crate) media_keys: Vec<MediaKey>,
 }
 /// Lightweight sender and in-memory view. Dropping it stops the worker.
 pub struct ShellControl {
@@ -70,6 +84,9 @@ pub struct ShellControl {
 impl ShellControl {
     /// Connect only when a nested compositor explicitly provided both credentials.
     pub fn from_environment() -> Option<Self> {
+        Self::with_media(None)
+    }
+    pub(crate) fn with_media(media: Option<crate::services::media::Handle>) -> Option<Self> {
         if !crate::live_tasks::nested_display_selected() {
             return None;
         }
@@ -95,15 +112,28 @@ impl ShellControl {
                 loop {
                     let action = match receiver.recv_timeout(Duration::from_millis(250)) {
                         Ok(action) => action,
-                        Err(mpsc::RecvTimeoutError::Timeout) => Action::Snapshot,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            if media.is_some() {
+                                Action::PollMedia
+                            } else {
+                                Action::Snapshot
+                            }
+                        }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     };
                     // Each request is attempted exactly once. No effect replay.
-                    let snapshot =
+                    let mut snapshot =
                         exchange(&path, &token, action).unwrap_or_else(|_| ControlSnapshot {
                             error: Some("Nested control unavailable".into()),
                             ..Default::default()
                         });
+                    if snapshot.ok
+                        && let Some(media) = &media
+                    {
+                        for key in snapshot.media_keys.drain(..) {
+                            media.key(key);
+                        }
+                    }
                     *view.lock().unwrap() = snapshot;
                 }
             })

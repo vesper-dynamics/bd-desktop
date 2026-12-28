@@ -149,3 +149,17 @@ wire the approved artwork, place its PNG sizes under
 `assets/icons/hicolor/<size>/apps/org.babydragon.launcher.window.png` and
 set the entry's Icon to `org.babydragon.launcher.window`. The packaging helper
 then stages those files with the entry.
+
+### Now Playing
+
+`--panel --media-controls` explicitly enables the private-session bd-player
+MPRIS projection and transport strip. The integration launchers pass this
+option along with compositor `--media-keys on`. The shell queries only the
+existing `org.mpris.MediaPlayer2.bd_player` on its private bus, never starts
+a player or bridges the host user bus. It displays actual playback title and
+status and enables previous/play/pause/next only as reported by the player.
+Every button or delivered compositor media key is attempted once after
+checking the unique owner, playback status and track identity. A changed
+track, replaced player, unavailable command or busy queue cannot replay a
+stale effect. Metadata titles are display-only, not parsed as file or shell
+commands. The test uses a disposable private bus and synthetic metadata.

@@ -55,7 +55,7 @@ fn main() {
         });
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "bd-desktop [--attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a wallpaper layer. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --panel-edge top|bottom places the startbar. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
+            "bd-desktop [--attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a wallpaper layer. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --panel-edge top|bottom places the startbar. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --media-controls opts in to the private-session bd-player Now Playing strip. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
         );
         println!(
             "--theme NAME selects a color palette: {}",
@@ -73,6 +73,7 @@ fn main() {
     let notifications = args.iter().any(|a| a == "--notifications");
     let system_status = args.iter().any(|a| a == "--system-status");
     let tray = args.iter().any(|a| a == "--tray");
+    let media_controls = args.iter().any(|a| a == "--media-controls");
     let audio_controls = args.iter().any(|a| a == "--audio-controls");
     if args.iter().any(|a| {
         !matches!(
@@ -88,6 +89,7 @@ fn main() {
                 | "--system-status"
                 | "--audio-controls"
                 | "--tray"
+                | "--media-controls"
         )
     }) || (!panel
         && (reserve
@@ -97,6 +99,7 @@ fn main() {
             || system_status
             || audio_controls
             || tray
+            || media_controls
             || panel_edge.is_some()))
         || (audio_controls && !system_status)
         || ((single_enter || terminal.is_some()) && !(panel || launcher))
@@ -110,7 +113,7 @@ fn main() {
         eprintln!("--live-tasks requires explicitly selecting a bd-dragon nested display");
         std::process::exit(2);
     }
-    if (notifications || tray || audio_controls)
+    if (notifications || tray || audio_controls || media_controls)
         && let Err(error) = bd_desktop::notifications::validate_environment()
     {
         eprintln!("{error}");
@@ -139,6 +142,7 @@ fn main() {
                     notifications,
                     system_status,
                     audio_controls,
+                    media_controls,
                     tray,
                 },
             );

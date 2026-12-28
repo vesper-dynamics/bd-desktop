@@ -18,7 +18,7 @@ if env -u DISPLAY -u WAYLAND_SOCKET XDG_RUNTIME_DIR="$probe_runtime" WAYLAND_DIS
     exit 1
 fi
 # Neither notifications nor a tray or shared audio effects may use a host bus.
-for opt in --notifications --tray --audio-controls; do
+for opt in --notifications --tray --audio-controls --media-controls; do
     if env -u DISPLAY -u BD_PRIVATE_BUS -u WAYLAND_SOCKET XDG_RUNTIME_DIR="$probe_runtime" WAYLAND_DISPLAY=bd-dragon-1 cargo run --locked --quiet -- --panel --system-status "$opt" >/dev/null 2>&1; then
         echo "Private service unexpectedly accepted a non-private bus: $opt" >&2
         exit 1

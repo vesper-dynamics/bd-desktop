@@ -20,6 +20,7 @@ pub(super) struct Panel {
     pub(super) notification_surfaces: super::notifications::Surfaces,
     pub(super) calendar: super::calendar::CalendarSurface,
     services: Option<crate::services::status::Handle>,
+    media: Option<crate::services::media::Handle>,
     pub(super) status_surface: super::status::StatusSurface,
     tray: Option<crate::services::tray::Handle>,
     pub(super) tray_surface: super::tray::TraySurface,
@@ -189,6 +190,9 @@ impl gpui::Render for Panel {
                 cx.listener(|panel, _, _, cx| panel.open_launcher(cx)),
             ))
             .child(self.task_strip(cx))
+            .when_some(self.media.as_ref(), |root, service| {
+                root.child(super::media::strip(service))
+            })
             .when_some(self.notifications.clone(), |root, service| {
                 let snapshot = service.snapshot();
                 root.child(action_button(
@@ -362,6 +366,8 @@ pub struct PanelOptions {
     pub system_status: bool,
     /// Allow explicit changes to the shared default audio sink.
     pub audio_controls: bool,
+    /// Read and explicitly control bd-player on the isolated session bus.
+    pub media_controls: bool,
     /// Private-session StatusNotifierWatcher and tray.
     pub tray: bool,
 }
@@ -376,6 +382,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
         notifications,
         system_status,
         audio_controls,
+        media_controls,
         tray,
     } = config;
     let catalog = Rc::new(crate::catalog::discover_with_terminal(
@@ -418,7 +425,13 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
             } else {
                 None
             };
-            let poll_services = notifications.is_some() || services.is_some() || tray.is_some();
+            let media = if media_controls {
+                crate::services::media::Handle::start()
+            } else {
+                None
+            };
+            let poll_services =
+                notifications.is_some() || services.is_some() || tray.is_some() || media.is_some();
             cx.spawn(async move |weak, cx| {
                 loop {
                     cx.background_executor()
@@ -445,6 +458,11 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 }
             })
             .detach();
+            let control = if live_tasks || media.is_some() {
+                crate::shell_control::ShellControl::with_media(media.clone())
+            } else {
+                None
+            };
             Panel {
                 catalog,
                 launcher: None,
@@ -456,15 +474,12 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 notification_surfaces: super::notifications::Surfaces::new(bottom),
                 calendar: Default::default(),
                 services,
+                media,
                 status_surface: Default::default(),
                 tray,
                 tray_surface: Default::default(),
                 theme_surface: Default::default(),
-                control: if live_tasks {
-                    crate::shell_control::ShellControl::from_environment()
-                } else {
-                    None
-                },
+                control,
             }
         })
     });
