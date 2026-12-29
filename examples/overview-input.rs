@@ -102,18 +102,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::thread::sleep(Duration::from_millis(35));
             }
         }
-        "click" if layout_fixture => {
+        "click" | "motion" if layout_fixture => {
             let x = std::env::args().nth(2).ok_or("x")?.parse::<f64>()?;
             let y = std::env::args().nth(3).ok_or("y")?.parse::<f64>()?;
             assert!((0.0..1440.).contains(&x) && (0.0..900.).contains(&y));
             input.pointer_motion_absolute(x, y);
             q.roundtrip(&mut state)?;
             std::thread::sleep(Duration::from_millis(60));
-            input.button(272, 1);
-            q.roundtrip(&mut state)?;
-            std::thread::sleep(Duration::from_millis(35));
-            input.button(272, 0);
-            q.roundtrip(&mut state)?;
+            if command == "click" {
+                input.button(272, 1);
+                q.roundtrip(&mut state)?;
+                std::thread::sleep(Duration::from_millis(35));
+                input.button(272, 0);
+                q.roundtrip(&mut state)?;
+            }
         }
         _ => return Err("Unknown fixture key".into()),
     }
