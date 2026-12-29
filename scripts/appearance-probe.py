@@ -52,8 +52,24 @@ assert pixels("osd",shot("volume-osd")), "volume OSD placement"
 wait(lambda:layers(2),"volume OSD expired")
 assert (root/"audio-reads").exists()
 assert not (root/"unexpected-audio-write").exists()
+if os.environ["AUDIO_MODE"] == "--audio-controls":
+    assert (root/"audio-state").read_text() == "73 0"
+    (root/"volume-fixture").write_text("volume_up")
+    wait(lambda:layers(3),"volume up OSD")
+    assert pixels("osd",shot("volume-up-osd"))
+    wait(lambda:layers(2),"volume up expired")
+    assert (root/"audio-state").read_text() == "78 0"
+    (root/"ambiguous-sink").touch()
+    (root/"volume-fixture").write_text("volume_down")
+    wait(lambda:layers(3),"ambiguous sink OSD")
+    assert pixels("osd",shot("ambiguous-audio-osd"))
+    wait(lambda:layers(2),"ambiguous sink expired")
+    assert (root/"audio-writes").read_text() == "mute 42 0\nvolume 42 78\n"
+    assert not (root/"unexpected-audio-write").exists()
+else:
+    assert not (root/"audio-writes").exists()
 subprocess.run([os.environ["FIXTURE"],"set","second"],check=True)
 wait(lambda:pixels("second",shot("wallpaper-second")),"live replacement")
 (root/"second.png").write_bytes(b"invalidated fixture")
 wait(lambda:pixels("fallback",shot("wallpaper-fallback")),"revoked image fallback")
-print("PASS actual private wallpaper replacement/revocation, workspace OSD/expiry, routed synthetic volume OSD with fresh read-only fixture")
+print("PASS actual private wallpaper replacement/revocation, workspace OSD/expiry, routed synthetic audio fixture mode " + os.environ["AUDIO_MODE"])

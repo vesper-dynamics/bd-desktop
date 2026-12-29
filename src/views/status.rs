@@ -64,7 +64,8 @@ impl gpui::Render for StatusView {
             .child(section_label("Shared system audio"));
         if let Some(audio) = s.audio {
             let capture = self.track.clone();
-            let available = if self.service.controls() {
+            let enabled = self.service.controls() && audio.sink.is_some();
+            let available = if enabled {
                 ActionAvailability::Ready
             } else {
                 ActionAvailability::Disabled
@@ -89,7 +90,7 @@ impl gpui::Render for StatusView {
                                 .absolute()
                                 .inset_0(),
                         )
-                        .when(self.service.controls(), |d| {
+                        .when(enabled, |d| {
                             d.cursor_pointer()
                                 .on_mouse_down(
                                     MouseButton::Left,
@@ -159,15 +160,13 @@ impl gpui::Render for StatusView {
                             }),
                         )),
                 )
-                .child(
-                    div()
-                        .text_color(color(Role::Muted))
-                        .child(if self.service.controls() {
-                            "Audio controls affect the shared host default sink."
-                        } else {
-                            "Read-only preview; host audio unchanged."
-                        }),
-                );
+                .child(div().text_color(color(Role::Muted)).child(if enabled {
+                    "Audio controls affect the shared host default sink."
+                } else if self.service.controls() {
+                    "Audio sink identity unavailable; controls disabled."
+                } else {
+                    "Read-only preview; host audio unchanged."
+                }));
         } else {
             root = root.child("PipeWire/WirePlumber status unavailable");
         }

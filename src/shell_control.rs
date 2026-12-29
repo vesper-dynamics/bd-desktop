@@ -146,7 +146,7 @@ impl ShellControl {
                         for key in snapshot.media_keys.drain(..) {
                             if key.volume() {
                                 // Coalesce repeated hardware key observations;
-                                // this queue has no authority to alter audio.
+                                // audio authorization is checked by the status adapter.
                                 if volume_osd {
                                     *volume.lock().unwrap() = Some(key);
                                 }

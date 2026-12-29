@@ -17,7 +17,7 @@ path.chmod(0o600)
 server.listen()
 server.settimeout(.15)
 app = subprocess.Popen(
-    [os.environ["DESKTOP"], "--panel", "--reserve", "--background", "--live-tasks", "--system-status"],
+    [os.environ["DESKTOP"], "--panel", "--reserve", "--background", "--live-tasks", "--system-status"] + (["--audio-controls"] if os.environ["AUDIO_MODE"] == "--audio-controls" else []),
     env=dict(os.environ, BD_CONTROL_SOCKET=str(path), BD_CONTROL_TOKEN=token))
 try:
     while app.poll() is None:
@@ -40,8 +40,10 @@ try:
                     response = json.loads(upstream.makefile("rb").readline(65537))
                 event = root / "volume-fixture"
                 if request["action"]["kind"] == "poll_media" and response.get("ok") and event.exists():
+                    key = event.read_text() or "volume_mute"
                     event.unlink()
-                    response["media_keys"] = ["volume_mute"]
+                    assert key in ("volume_mute", "volume_up", "volume_down")
+                    response["media_keys"] = [key]
                 conn.sendall(json.dumps(response).encode() + b"\n")
             except (OSError, ValueError, KeyError):
                 continue

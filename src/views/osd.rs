@@ -1,8 +1,8 @@
-//! Short-lived passive overlay for observed workspace changes and read-only
+//! Short-lived passive overlay for observed workspace changes and fresh
 //! hardware volume feedback. No OSD requests keyboard or pointer focus.
 use super::panel::Panel;
 use crate::{
-    services::status::{Audio, AudioSample, Handle},
+    services::status::{Audio, AudioSample, Feedback, Handle},
     shell_control::{ControlSnapshot, MediaKey},
 };
 use bd_gui::{
@@ -19,6 +19,7 @@ enum Content {
     Audio {
         key: MediaKey,
         status: Option<Audio>,
+        feedback: Feedback,
     },
 }
 struct Displayed {
@@ -51,20 +52,29 @@ impl Tracker {
         let (serial, key, until) = self.pending?;
         if now >= until {
             self.pending = None;
-            return Some(Content::Audio { key, status: None });
+            return Some(Content::Audio {
+                key,
+                status: None,
+                feedback: Feedback::Unconfirmed,
+            });
         }
         if let Some(sample) = sample.filter(|s| s.serial == serial) {
             self.pending = None;
             return Some(Content::Audio {
                 key,
                 status: sample.audio,
+                feedback: sample.feedback,
             });
         }
         None
     }
     fn unavailable(&mut self, key: MediaKey) -> Content {
         self.pending = None;
-        Content::Audio { key, status: None }
+        Content::Audio {
+            key,
+            status: None,
+            feedback: Feedback::Unconfirmed,
+        }
     }
 }
 
@@ -93,7 +103,11 @@ impl gpui::Render for Overlay {
                             Role::Border
                         }))
                 }))),
-            Content::Audio { key, status } => {
+            Content::Audio {
+                key,
+                status,
+                feedback,
+            } => {
                 let label = if key == MediaKey::VolumeMute {
                     "Mute key"
                 } else {
@@ -104,7 +118,11 @@ impl gpui::Render for Overlay {
                         div()
                             .text_size(px(12.))
                             .text_color(color(Role::Muted))
-                            .child("Read-only feedback"),
+                            .child(match feedback {
+                                Feedback::ReadOnly => "Read-only feedback",
+                                Feedback::Applied => "Confirmed",
+                                Feedback::Unconfirmed => "Not confirmed",
+                            }),
                     ),
                 );
                 if let Some(audio) = status {
@@ -174,10 +192,10 @@ impl Surface {
         }
         if let Some(key) = key {
             // At most one outstanding fresh sample; repeated observations
-            // coalesce without replaying the command or mutating the host.
+            // coalesce without replaying the command.
             if self.tracker.pending.is_none() {
                 let serial = self.tracker.begin_sample(key, now);
-                if !audio.is_some_and(|a| a.request_sample(serial)) {
+                if !audio.is_some_and(|a| a.request_sample(serial, key, now + SAMPLE_DEADLINE)) {
                     let content = self.tracker.unavailable(key);
                     self.show(content, now);
                 }
@@ -302,13 +320,15 @@ mod tests {
         let a = Audio {
             volume: 63,
             muted: true,
+            sink: None,
         };
         assert!(
             tracker
                 .sampled(
                     Some(AudioSample {
                         serial: serial + 1,
-                        audio: Some(a)
+                        audio: Some(a),
+                        feedback: Feedback::ReadOnly,
                     }),
                     now
                 )
@@ -318,13 +338,15 @@ mod tests {
             tracker.sampled(
                 Some(AudioSample {
                     serial,
-                    audio: Some(a)
+                    audio: Some(a),
+                    feedback: Feedback::ReadOnly,
                 }),
                 now
             ),
             Some(Content::Audio {
                 key: MediaKey::VolumeUp,
-                status: Some(a)
+                status: Some(a),
+                feedback: Feedback::ReadOnly,
             })
         );
         assert!(tracker.sampled(None, now).is_none());
@@ -333,7 +355,8 @@ mod tests {
             tracker.sampled(None, now + SAMPLE_DEADLINE),
             Some(Content::Audio {
                 key: MediaKey::VolumeMute,
-                status: None
+                status: None,
+                feedback: Feedback::Unconfirmed,
             })
         );
     }

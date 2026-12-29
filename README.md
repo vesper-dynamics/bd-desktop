@@ -50,13 +50,22 @@ channel display a short-lived, non-reserving passive overlay. The initial
 workspace, unchanged values and failed/reconnected snapshots do not trigger it.
 Hardware volume/mute events routed by the compositor's explicit media-key option,
 with an explicitly enabled system-status adapter and private session bus, request a
-fresh read of the current audio state. The overlay labels this as read-only feedback;
-it never implies a volume change and does not write audio state. Host audio changes
-still require the separate deliberate controls opt-in and reviewed action.
+fresh read of the current audio state. By default the overlay labels this as
+read-only feedback and never writes. With the separate explicit
+`--audio-controls` opt-in, a routed volume key is a deliberate action: ±5
+percentage points bounded to 0–100%, or toggle mute. The worker rechecks the
+default sink's numeric node ID, object serial, current volume/mute, private
+bus and key deadline; ambiguous/stale identities are refused. It addresses
+only the reviewed numeric node, not the moving default alias. Confirmed
+feedback requires a matching post-action sample; otherwise the overlay says
+"Not confirmed" and shows only an actual fresh reading (if available).
+Repeated key observations may be coalesced, never replayed.
 
 `./scripts/appearance-smoke` exercises real wallpaper and workspace layers and
 synthetic routed volume feedback in a private virtual KWin/Baby Dragon session,
-with a synthetic read-only audio adapter. No production keyring or automatic login
+with a synthetic read-only audio adapter. `./scripts/appearance-smoke --audio-controls`
+also exercises explicit mock mute/volume writes and refusal of an ambiguous
+sink identity. No production keyring or automatic login
 is configured; see [session security](docs/session-security.md).
 
 ## Attention preview
@@ -121,7 +130,11 @@ NetworkManager connectivity and UPower battery/power where available).
 No status sample changes a setting. Explicitly passing the third argument
 `--audio-controls` enables the nested panel's volume/mute controls; these affect
 the **shared host default audio sink**, so the default is read-only. Stale
-audio actions are rejected. Network and power remain read-only; no sleep,
+audio actions are rejected when observed state or sink identity differs.
+The external `wpctl` inspection and numeric-ID write are not a transactional
+PipeWire compare-and-swap; concurrent graph/ID changes in the final
+check-to-write gap cannot be ruled out. An atomic native adapter is future work.
+Network and power remain read-only; no sleep,
 reboot, logout or lock operation is implemented here.
 
 `../baby-dragon/scripts/notification-smoke [top|bottom]` exercises private
