@@ -55,7 +55,7 @@ fn main() {
         });
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "bd-desktop [--attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a wallpaper layer. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --panel-edge top|bottom places the startbar. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --media-controls opts in to the private-session bd-player Now Playing strip. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
+            "bd-desktop [--attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a passive wallpaper layer using the shared approved image, or the themed fallback. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --panel-edge top|bottom places the startbar. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --media-controls opts in to the private-session bd-player Now Playing strip. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
         );
         println!(
             "--theme NAME selects a color palette: {}",
@@ -109,8 +109,8 @@ fn main() {
         eprintln!("Invalid options; use --help");
         std::process::exit(2);
     }
-    if live_tasks && !bd_desktop::live_tasks::nested_display_selected() {
-        eprintln!("--live-tasks requires explicitly selecting a bd-dragon nested display");
+    if (live_tasks || background) && !bd_desktop::live_tasks::nested_display_selected() {
+        eprintln!("--live-tasks and --background require explicitly selecting a bd-dragon display");
         std::process::exit(2);
     }
     if (notifications || tray || audio_controls || media_controls)

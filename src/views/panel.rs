@@ -5,7 +5,7 @@ use bd_gui::{
     ActionAvailability, AppWindowSpec, ButtonVariant, DesktopRole, DesktopSurface, Edge,
     LogicalSize, Role, action_button, color, keyboard_group, row,
 };
-use gpui::{App, Context, Window, WindowHandle, div, prelude::*, px};
+use gpui::{App, Context, Window, WindowHandle, div, prelude::*};
 use std::{rc::Rc, time::Duration};
 
 pub(super) struct Panel {
@@ -25,6 +25,7 @@ pub(super) struct Panel {
     tray: Option<crate::services::tray::Handle>,
     pub(super) tray_surface: super::tray::TraySurface,
     pub(super) theme_surface: super::theme_picker::ThemeSurface,
+    pub(super) osd: super::osd::Surface,
 }
 impl Panel {
     fn open_launcher(&mut self, cx: &mut Context<Self>) {
@@ -259,21 +260,6 @@ impl gpui::Render for Panel {
     }
 }
 
-struct Wallpaper;
-impl gpui::Render for Wallpaper {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .bg(bd_gui::canvas_bg())
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(color(Role::Accent))
-            .text_size(px(38.))
-            .child("Baby Dragon")
-    }
-}
-
 /// Ordinary preview window over synthetic applications. It cannot launch processes.
 pub fn open_preview(cx: &mut App) {
     let catalog = Catalog {
@@ -430,6 +416,8 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
             } else {
                 None
             };
+            let volume_osd =
+                services.is_some() && crate::notifications::PrivateBus::environment().is_ok();
             let poll_services =
                 notifications.is_some() || services.is_some() || tray.is_some() || media.is_some();
             cx.spawn(async move |weak, cx| {
@@ -447,6 +435,17 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                                 panel.notification_surfaces.refresh(&service, cx);
                             }
                             panel.status_surface.refresh(cx);
+                            let snapshot = panel.control.as_ref().map(|control| control.snapshot());
+                            let volume_key = panel
+                                .control
+                                .as_ref()
+                                .and_then(|control| control.take_volume_event());
+                            panel.osd.refresh(
+                                snapshot.as_ref(),
+                                volume_key,
+                                panel.services.as_ref(),
+                                cx,
+                            );
                             panel.tray_surface.refresh(cx);
                             panel.theme_surface.refresh(cx);
                             cx.notify();
@@ -458,8 +457,8 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 }
             })
             .detach();
-            let control = if live_tasks || media.is_some() {
-                crate::shell_control::ShellControl::with_media(media.clone())
+            let control = if live_tasks || media.is_some() || volume_osd {
+                crate::shell_control::ShellControl::with_services(media.clone(), volume_osd)
             } else {
                 None
             };
@@ -479,6 +478,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 tray,
                 tray_surface: Default::default(),
                 theme_surface: Default::default(),
+                osd: super::osd::Surface::new(bottom),
                 control,
             }
         })
@@ -486,22 +486,6 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
     cx.spawn(async move |cx| {
         if let Err(e) = opening.await {
             eprintln!("Panel unavailable: {e}");
-            cx.update(|cx| cx.quit());
-        }
-    })
-    .detach();
-}
-
-/// Explicit passive wallpaper layer for development; no settings are stored.
-pub fn open_wallpaper(cx: &mut App) {
-    let options = DesktopSurface::new("org.babydragon.wallpaper", DesktopRole::Background)
-        .unwrap()
-        .options(None)
-        .unwrap();
-    let opening = cx.open_window(options, |_, cx| cx.new(|_| Wallpaper));
-    cx.spawn(async move |cx| {
-        if let Err(e) = opening.await {
-            eprintln!("Wallpaper unavailable: {e}");
             cx.update(|cx| cx.quit());
         }
     })

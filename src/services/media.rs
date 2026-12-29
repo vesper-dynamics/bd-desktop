@@ -235,6 +235,7 @@ impl Handle {
             MediaKey::Previous => Transport::Previous,
             MediaKey::Next => Transport::Next,
             MediaKey::Stop => Transport::Stop,
+            MediaKey::VolumeUp | MediaKey::VolumeDown | MediaKey::VolumeMute => return,
         };
         let _ = self.send(player, action);
     }

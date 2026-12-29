@@ -16,3 +16,20 @@ A stable profile is separate from activity history. Cooperating services provide
 `live_tasks` is an optional bounded foreign-toplevel reader with a cancelable private socket thread, committed snapshots and no control requests. `catalog/icons` builds a bounded local icon search path once; `catalog/terminal` wraps only configured terminal entries using literal argv. Launcher navigation changes selection but cannot execute; explicit Enter/Launch consumes its frozen preview.
 
 `shell_control` joins stable foreign-toplevel IDs with compositor snapshots and sends explicit typed task/workspace actions once over the opt-in private channel. No token is printed or inherited by launched applications. Without the compositor-provided capability the task list stays read-only.
+
+## Passive appearance and feedback
+
+The wallpaper view polls only the shared reviewed preference and cheap file
+identity on a background worker. Actual bounded PNG/JPEG/WebP decoding verifies
+recorded dimensions and retains a sharp aspect-fit texture plus a small blurred
+cover behind it. Invalid settings, revoked content or missing files remove
+the image, returning to the palette fallback. The shell never persists the
+preference; bd-settings owns review and Apply.
+
+The OSD tracker reacts to a verified workspace transition, not an initial
+snapshot or local button prediction. Coalesced authenticated volume events queue
+a read-only audio sample request, correlated by serial with a bounded deadline.
+The shared system-status worker samples actual audio status; no hardware-event
+path enqueues an AudioAction. The OSD is a non-reserving overlay with no pointer
+or keyboard input, a finite lifetime and no effect actions. The shell does
+not operate a keyring or own credentials; see [production gates](session-security.md).

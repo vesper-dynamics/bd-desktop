@@ -22,16 +22,42 @@ cargo run --locked -- --launcher
 # Explicitly open a non-reserving Wayland layer panel (requires layer-shell)
 cargo run --locked -- --panel
 # Optional explicit requests, not default:
-cargo run --locked -- --panel --reserve --background
+# Inside an explicitly selected Baby Dragon display:
+WAYLAND_DISPLAY=bd-dragon-1 cargo run --locked -- --panel --reserve --background
 ```
 
-Quit the shell with its own Quit shell button. No session files, login manager, wallpaper settings or existing compositor are changed or installed; the optional wallpaper is only a temporary Wayland background surface.
+Quit the shell with its own Quit shell button. No session files, login manager, wallpaper settings or existing compositor are changed or installed. The optional wallpaper is only a temporary Baby Dragon Wayland background surface and reads only the explicitly reviewed image selected in bd-settings.
 
 Catalog reads the XDG application roots and applies precedence, hidden flags and common Exec field codes from the [Desktop Entry specification](https://specifications.freedesktop.org/desktop-entry/latest-single/). The launcher uses literal argv without adding a shell. Unsupported entries are disabled. Local PNG/SVG icons use BD_ICON_THEME with inherited theme and hicolor/pixmaps fallback. Terminal entries remain disabled unless explicitly configured. Localized labels and D-Bus application activation are not complete; the private-session StatusNotifier tray, notifications and status adapters are available only when explicitly configured.
 
 `./scripts/check` validates synthetic discovery, argument parsing, selection/approval, strict linting and a private headless render. No real installed application is launched by tests.
 
 See [the boundary](docs/architecture.md) and [verification](HANDOFF.md).
+
+## Wallpaper and on-screen feedback
+
+The optional `--background` layer reads the shared wallpaper preference live;
+it never scans for images, changes Plasma, or opens a host desktop wallpaper.
+Only reviewed regular local PNG/JPEG/WebP files are loaded, checked against their
+recorded identity and decoded dimensions (32 MiB encoded / 8192 pixel edge /
+32 Mi pixels). Large decoded textures are downsampled; the sharp image retains
+its aspect, and a dimmed blurred cover fills any margins. An unavailable, changed
+or invalid file returns to the themed background. Re-select and explicitly apply
+a changed image in bd-settings. The passive layer has no pointer or keyboard input.
+
+Workspace changes reported by the authenticated private compositor control
+channel display a short-lived, non-reserving passive overlay. The initial
+workspace, unchanged values and failed/reconnected snapshots do not trigger it.
+Hardware volume/mute events routed by the compositor's explicit media-key option,
+with an explicitly enabled system-status adapter and private session bus, request a
+fresh read of the current audio state. The overlay labels this as read-only feedback;
+it never implies a volume change and does not write audio state. Host audio changes
+still require the separate deliberate controls opt-in and reviewed action.
+
+`./scripts/appearance-smoke` exercises real wallpaper and workspace layers and
+synthetic routed volume feedback in a private virtual KWin/Baby Dragon session,
+with a synthetic read-only audio adapter. No production keyring or automatic login
+is configured; see [session security](docs/session-security.md).
 
 ## Attention preview
 

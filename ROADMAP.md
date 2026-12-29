@@ -4,6 +4,8 @@ Do not alter the host Plasma session. Keep service adapters independent, explici
 
 ## Nested shell
 - [x] Optional layer-shell panel, wallpaper and launcher; private headless rendering.
+- [x] Explicit reviewed local wallpaper preferences, live replacement, bounded image decode and changed-file fallback.
+- [x] Passive workspace and read-only routed volume OSD lifecycle, with private graphical fixture.
 - [x] Read-only live task list on an explicitly selected Baby Dragon nested display; private Wayland protocol snapshot tests.
 - [x] Private opted-in shell control protocol with focus/minimize/restore and workspace pills; virtual KWin real GPUI panel and window integration smoke passed.
 - [ ] Manual real pointer/keyboard task button and workspace pill smoke.
@@ -27,3 +29,5 @@ Do not alter the host Plasma session. Keep service adapters independent, explici
 - [ ] Real authorized semantic application/focus events and relevant context merges. Keep stable profile separate and no duplicate storage.
 - [ ] Shared functional peripheral views for cooperating app state and immersive restoration.
 - [ ] Explicit separate hardware session integration with bd-compositor, tested recovery and optional login manager entry alongside Plasma. Never install or make default automatically.
+
+- [ ] A real authenticated login and optional encrypted keyring integration only after the [production security gates](docs/session-security.md), including isolated VM validation.

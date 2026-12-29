@@ -60,6 +60,15 @@ pub(crate) enum MediaKey {
     Previous,
     Next,
     Stop,
+    VolumeUp,
+    VolumeDown,
+    VolumeMute,
+}
+
+impl MediaKey {
+    pub(crate) fn volume(self) -> bool {
+        matches!(self, Self::VolumeUp | Self::VolumeDown | Self::VolumeMute)
+    }
 }
 
 /// Most recent response from the private compositor channel.
@@ -80,13 +89,17 @@ pub struct ControlSnapshot {
 pub struct ShellControl {
     sender: mpsc::SyncSender<Action>,
     shared: Arc<Mutex<ControlSnapshot>>,
+    volume_event: Arc<Mutex<Option<MediaKey>>>,
 }
 impl ShellControl {
     /// Connect only when a nested compositor explicitly provided both credentials.
     pub fn from_environment() -> Option<Self> {
-        Self::with_media(None)
+        Self::with_services(None, false)
     }
-    pub(crate) fn with_media(media: Option<crate::services::media::Handle>) -> Option<Self> {
+    pub(crate) fn with_services(
+        media: Option<crate::services::media::Handle>,
+        volume_osd: bool,
+    ) -> Option<Self> {
         if !crate::live_tasks::nested_display_selected() {
             return None;
         }
@@ -106,6 +119,8 @@ impl ShellControl {
         let (sender, receiver) = mpsc::sync_channel(8);
         let shared = Arc::new(Mutex::new(ControlSnapshot::default()));
         let view = shared.clone();
+        let volume_event = Arc::new(Mutex::new(None));
+        let volume = volume_event.clone();
         std::thread::Builder::new()
             .name("bd-shell-control".into())
             .spawn(move || {
@@ -113,7 +128,7 @@ impl ShellControl {
                     let action = match receiver.recv_timeout(Duration::from_millis(250)) {
                         Ok(action) => action,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            if media.is_some() {
+                            if media.is_some() || volume_osd {
                                 Action::PollMedia
                             } else {
                                 Action::Snapshot
@@ -127,22 +142,37 @@ impl ShellControl {
                             error: Some("Nested control unavailable".into()),
                             ..Default::default()
                         });
-                    if snapshot.ok
-                        && let Some(media) = &media
-                    {
+                    if snapshot.ok {
                         for key in snapshot.media_keys.drain(..) {
-                            media.key(key);
+                            if key.volume() {
+                                // Coalesce repeated hardware key observations;
+                                // this queue has no authority to alter audio.
+                                if volume_osd {
+                                    *volume.lock().unwrap() = Some(key);
+                                }
+                            } else if let Some(media) = &media {
+                                media.key(key);
+                            }
                         }
+                    } else {
+                        *volume.lock().unwrap() = None;
                     }
                     *view.lock().unwrap() = snapshot;
                 }
             })
             .ok()?;
-        Some(Self { sender, shared })
+        Some(Self {
+            sender,
+            shared,
+            volume_event,
+        })
     }
     /// Get the latest snapshot without blocking the UI on I/O.
     pub fn snapshot(&self) -> ControlSnapshot {
         self.shared.lock().unwrap().clone()
+    }
+    pub(crate) fn take_volume_event(&self) -> Option<MediaKey> {
+        self.volume_event.lock().unwrap().take()
     }
     /// Enqueue a deliberately selected action; never retry a full queue.
     pub fn send(&self, action: Action) -> bool {
@@ -210,4 +240,18 @@ fn exchange_uses_private_socket_and_typed_response() {
     assert!(response.ok);
     assert_eq!(response.workspace, 2);
     child.join().unwrap();
+}
+
+#[test]
+fn routed_volume_variants_are_distinct_from_transport() {
+    for (name, expected) in [
+        ("volume_up", MediaKey::VolumeUp),
+        ("volume_down", MediaKey::VolumeDown),
+        ("volume_mute", MediaKey::VolumeMute),
+    ] {
+        let key: MediaKey = serde_json::from_value(serde_json::Value::String(name.into())).unwrap();
+        assert_eq!(key, expected);
+        assert!(key.volume());
+    }
+    assert!(!MediaKey::Toggle.volume());
 }

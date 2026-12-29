@@ -9,11 +9,13 @@ mod panel;
 mod service_preview;
 mod status;
 pub use service_preview::ServicePreview;
+mod osd;
 mod theme_picker;
 mod tray;
+mod wallpaper;
 pub use launcher::LauncherView;
 pub use panel::{
     PanelOptions, open_launcher_window, open_launcher_with_mode, open_panel,
     open_panel_with_options, open_panel_with_services, open_panel_with_tasks, open_preview,
-    open_wallpaper,
 };
+pub use wallpaper::open_wallpaper;

@@ -32,3 +32,35 @@ not physical keyboard/mouse interaction with the launcher's GPUI buttons.
 
 The full check passed with 22 tests, headless UI/service/attention checks,
 documentation, lint, and staged desktop-entry validation.
+
+## 2026-12-28 · Live wallpaper and on-screen feedback
+
+The passive background consumes the explicitly reviewed bd-theme wallpaper
+descriptor, verifies its bounded PNG/JPEG/WebP bytes/dimensions and identity
+again, and renders the original aspect over a dimmed blurred cover. The
+background worker changes artwork without blocking the panel and invalidates
+a changed or revoked file. Retired textures are released; no directory scan,
+settings write or host wallpaper integration exists.
+
+The authenticated shell-control channel triggers a finite, passive workspace
+overlay only when actual workspace state changes. Volume hardware events are
+read-only observations. An opted-in system-status service requests and returns
+a fresh serial-tagged audio sample; a stale/busy/unavailable sample cannot
+claim a volume change. The separate reviewed audio Apply controls remain
+unchanged. Both new surfaces have empty pointer input regions and no keyboard
+grab or exclusive space.
+
+`./scripts/check` passed 28 tests, Clippy, formatting, documentation,
+headless service/launcher/attention checks and private packaging.
+`./scripts/appearance-smoke` ran the actual GPUI panel and wallpaper inside
+private virtual KWin and Baby Dragon, fresh mount/network/PID namespaces,
+private session bus, synthetic image/configuration and read-only wpctl
+fixture. Pixel checks and visual inspection verified aspect-preserving
+wallpaper replacement, revoked-file fallback, bottom-centered Workspace 2
+overlay, routed synthetic mute feedback (fresh muted 73% result), expiration
+and no audio writes. The initial smoke exposed misplaced compositor layers;
+the placement assertion passed after the compositor's scene geometry fix.
+Hardware key delivery, actual audio service, physical output, fullscreen and
+human pointer interaction were not exercised by this fixture. See
+[session-security](docs/session-security.md) for production authentication
+and encrypted keyring gates; no PAM/login or keyring changes were made.

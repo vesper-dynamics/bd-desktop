@@ -17,6 +17,11 @@ if env -u DISPLAY -u WAYLAND_SOCKET XDG_RUNTIME_DIR="$probe_runtime" WAYLAND_DIS
     echo "Live task list unexpectedly accepted a host display" >&2
     exit 1
 fi
+# Explicit wallpaper may not target a host display.
+if env -u DISPLAY -u WAYLAND_SOCKET XDG_RUNTIME_DIR="$probe_runtime" WAYLAND_DISPLAY=wayland-0 cargo run --locked --quiet -- --panel --background >/dev/null 2>&1; then
+    echo "Wallpaper unexpectedly accepted a host display" >&2
+    exit 1
+fi
 # Neither notifications nor a tray or shared audio effects may use a host bus.
 for opt in --notifications --tray --audio-controls --media-controls; do
     if env -u DISPLAY -u BD_PRIVATE_BUS -u WAYLAND_SOCKET XDG_RUNTIME_DIR="$probe_runtime" WAYLAND_DISPLAY=bd-dragon-1 cargo run --locked --quiet -- --panel --system-status "$opt" >/dev/null 2>&1; then

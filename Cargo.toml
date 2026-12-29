@@ -7,6 +7,9 @@ publish = false
 description = "Baby Dragon desktop shell on the shared GPUI foundation"
 
 [dependencies]
+bd-theme = { version = "=0.5.0-dev", path = "../bd-theme", features = ["settings"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+smallvec = "1"
 bd-gui = { version = "=0.5.0-dev", path = "../bd-gui" }
 bd-search = { version = "=0.5.0-dev", path = "../bd-search" }
 bd-collaboration = { version = "=0.5.0-dev", path = "../bd-collaboration" }
@@ -21,6 +24,7 @@ zbus = { version = "=5.19.0", features = ["blocking-api"] }
 jiff = "=0.2.46"
 
 [dev-dependencies]
+wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
 tempfile = "=3.27.0"
 wayland-server = "=0.31.14"
 

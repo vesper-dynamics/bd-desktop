@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# No host display, X sockets, network, process namespace, DBus or audio adapter.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+if [[ "${1:-}" != "--isolated" ]]; then
+    target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
+    cargo build --locked --bin bd-desktop --example appearance-capture --example appearance-fixture
+    comp="$root/../bd-compositor/target/debug/bd-compositor"
+    test -x "$comp"
+    mkdir -p "$root/target"
+    logs=$(mktemp -d "$root/target/appearance-smoke.XXXXXX")
+    echo "Synthetic smoke captures: $logs"
+    exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
+        set -e
+        mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
+        mkdir -m1777 /tmp/.X11-unix
+        exec "$1/scripts/appearance-smoke" --isolated "$2" "$3" "$4"
+    ' bash "$root" "$logs" "$target" "$comp"
+fi
+test "$$" = 1 && test "$(id -u)" = 0 && test "$(stat -f -c %T /tmp)" = tmpfs
+test ! -e /tmp/.X0-lock
+logs=$2 target=$3 comp=$4
+tmp=$(mktemp -d /tmp/bd-appearance-smoke.XXXXXX)
+mkdir -p "$tmp"/{home,run,config,cache,data,bin}
+chmod 700 "$tmp/run"
+trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
+cat > "$tmp/bin/wpctl" <<'MOCK'
+#!/bin/sh
+if [ "$#" -eq 2 ] && [ "$1" = get-volume ] && [ "$2" = '@DEFAULT_AUDIO_SINK@' ]; then
+    printf x >> "$TMPROOT/audio-reads"
+    printf 'Volume: 0.73 [MUTED]\n'
+else
+    touch "$TMPROOT/unexpected-audio-write"
+    exit 1
+fi
+MOCK
+chmod +x "$tmp/bin/wpctl"
+cat > "$tmp/inner.sh" <<'INNER'
+#!/bin/bash
+set -euo pipefail
+host= comp=
+cleanup() { for pid in "${comp:-}" "${host:-}"; do [[ -z "$pid" ]] || kill -TERM "$pid" 2>/dev/null || true; done; }
+trap cleanup EXIT
+"$FIXTURE" set first
+kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1440 --height 900 >"$TMPROOT/host.log" 2>&1 & host=$!
+for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-host" ]] && break; sleep .1; done
+test -S "$XDG_RUNTIME_DIR/bd-host"
+WAYLAND_DISPLAY=bd-host "$COMP" --nested --screencopy on --media-keys on --shell-program /usr/bin/python3 --shell-arg "$ROOT/scripts/appearance-control-fixture.py" >"$TMPROOT/comp.log" 2>&1 & comp=$!
+for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-dragon-1" ]] && break; sleep .1; done
+test -S "$XDG_RUNTIME_DIR/bd-dragon-1"
+python3 "$ROOT/scripts/appearance-probe.py"
+kill -0 "$comp"
+INNER
+env -i PATH="$tmp/bin:/usr/bin:/bin" HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen ROOT="$root" TMPROOT="$tmp" LOGS="$logs" BD_APPEARANCE_SMOKE=private COMP="$comp" DESKTOP="$target/debug/bd-desktop" FIXTURE="$target/debug/examples/appearance-fixture" CAPTURE="$target/debug/examples/appearance-capture" timeout -k 2s 65s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"

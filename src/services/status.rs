@@ -173,10 +173,21 @@ fn read_system(conn: &zbus::blocking::Connection, s: &mut Snapshot) {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct AudioSample {
+    pub serial: u64,
+    pub audio: Option<Audio>,
+}
+enum Request {
+    Apply(AudioAction),
+    SampleAudio(u64),
+}
+
 #[derive(Clone)]
 pub(crate) struct Handle {
     state: Arc<Mutex<Snapshot>>,
-    send: mpsc::SyncSender<AudioAction>,
+    send: mpsc::SyncSender<Request>,
+    sampled: Arc<Mutex<Option<AudioSample>>>,
     audio_controls: bool,
 }
 impl Handle {
@@ -194,6 +205,7 @@ impl Handle {
                 notice: String::new(),
             })),
             send,
+            sampled: Default::default(),
             audio_controls: false,
         }
     }
@@ -204,6 +216,8 @@ impl Handle {
         let state = Arc::new(Mutex::new(Snapshot::default()));
         let view = state.clone();
         let (send, receive) = mpsc::sync_channel(4);
+        let sampled = Arc::new(Mutex::new(None));
+        let samples = sampled.clone();
         std::thread::Builder::new()
             .name("bd-system-status".into())
             .spawn(move || {
@@ -223,11 +237,15 @@ impl Handle {
                     }
                     *view.lock().unwrap() = snapshot;
                     match receive.recv_timeout(Duration::from_secs(2)) {
-                        Ok(action) => {
+                        Ok(Request::Apply(action)) => {
                             if !apply_audio(&backend, audio_controls, action) {
                                 notice =
                                     "Audio unchanged: status stale or control unavailable".into();
                             }
+                        }
+                        Ok(Request::SampleAudio(serial)) => {
+                            let audio = backend.read();
+                            *samples.lock().unwrap() = Some(AudioSample { serial, audio });
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -238,6 +256,7 @@ impl Handle {
         Some(Self {
             state,
             send,
+            sampled,
             audio_controls,
         })
     }
@@ -248,7 +267,14 @@ impl Handle {
         self.audio_controls
     }
     pub(crate) fn send(&self, action: AudioAction) -> bool {
-        self.audio_controls && self.send.try_send(action).is_ok()
+        self.audio_controls && self.send.try_send(Request::Apply(action)).is_ok()
+    }
+    /// A routed volume key requests a fresh read only. No audio write is queued.
+    pub(crate) fn request_sample(&self, serial: u64) -> bool {
+        self.send.try_send(Request::SampleAudio(serial)).is_ok()
+    }
+    pub(crate) fn sample(&self) -> Option<AudioSample> {
+        *self.sampled.lock().unwrap()
     }
 }
 
