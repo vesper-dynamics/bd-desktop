@@ -1,0 +1,107 @@
+//! Input only to the new, disposable virtual KWin used by overview-smoke.
+//! Never select an ordinary host display or arbitrary key.
+use std::{
+    os::unix::fs::{FileTypeExt, PermissionsExt},
+    time::Duration,
+};
+use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop, protocol::wl_registry};
+use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
+
+#[derive(Default)]
+struct State {
+    input: Option<OrgKdeKwinFakeInput>,
+}
+impl Dispatch<wl_registry::WlRegistry, ()> for State {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        q: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+            && interface == "org_kde_kwin_fake_input"
+            && version >= 5
+        {
+            state.input = Some(registry.bind(name, 5, q, ()));
+        }
+    }
+}
+delegate_noop!(State:ignore OrgKdeKwinFakeInput);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(std::env::var("BD_OVERVIEW_SMOKE").as_deref(), Ok("private"));
+    assert_eq!(std::env::var("WAYLAND_DISPLAY").as_deref(), Ok("bd-host"));
+    assert!(std::env::var_os("WAYLAND_SOCKET").is_none() && std::env::var_os("DISPLAY").is_none());
+    let runtime = std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR")?);
+    assert!(
+        runtime
+            .to_string_lossy()
+            .starts_with("/tmp/bd-overview-smoke.")
+            && runtime.canonicalize()? == runtime
+    );
+    assert_eq!(runtime.metadata()?.permissions().mode() & 0o777, 0o700);
+    assert!(
+        runtime
+            .join("bd-host")
+            .symlink_metadata()?
+            .file_type()
+            .is_socket()
+    );
+    assert!(
+        std::fs::read_to_string("/proc/self/mountinfo")?
+            .lines()
+            .any(|line| {
+                let Some((mount, filesystem)) = line.split_once(" - ") else {
+                    return false;
+                };
+                mount.split_whitespace().nth(4) == Some("/tmp") && filesystem.starts_with("tmpfs ")
+            })
+    );
+    let command = std::env::args().nth(1).ok_or("fixture input command")?;
+    let c = Connection::connect_to_env()?;
+    let mut q = c.new_event_queue::<State>();
+    let h = q.handle();
+    let mut state = State::default();
+    let _registry = c.display().get_registry(&h, ());
+    q.roundtrip(&mut state)?;
+    let input = state
+        .input
+        .clone()
+        .ok_or("Virtual KWin fake input not available")?;
+    input.authenticate(
+        "Baby Dragon isolated overview test".into(),
+        "Synthetic fixture input only".into(),
+    );
+    q.roundtrip(&mut state)?;
+    match command.as_str() {
+        "overview" | "tiling" | "escape" | "tab" | "enter" => {
+            let keys: &[u32] = match command.as_str() {
+                "overview" => &[125, 42, 17],
+                "tiling" => &[125, 42, 20],
+                "escape" => &[1],
+                "tab" => &[15],
+                "enter" => &[28],
+                _ => unreachable!(),
+            };
+            for key in keys {
+                input.keyboard_key(*key, 1);
+                q.roundtrip(&mut state)?;
+                std::thread::sleep(Duration::from_millis(35));
+            }
+            for key in keys.iter().rev() {
+                input.keyboard_key(*key, 0);
+                q.roundtrip(&mut state)?;
+                std::thread::sleep(Duration::from_millis(35));
+            }
+        }
+        _ => return Err("Unknown fixture key".into()),
+    }
+    input.destroy();
+    q.roundtrip(&mut state)?;
+    Ok(())
+}

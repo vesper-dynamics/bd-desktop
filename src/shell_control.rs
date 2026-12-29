@@ -33,12 +33,38 @@ pub enum Action {
         /// Zero-based workspace index.
         index: usize,
     },
+    /// Move the specified live window to a deliberate workspace.
+    MoveWindow {
+        /// Stable compositor window identifier.
+        id: String,
+        /// Zero-based destination.
+        workspace: usize,
+    },
+    /// Explicitly enable or disable automatic tiling for one workspace.
+    SetTiling {
+        /// Zero-based workspace index.
+        workspace: usize,
+        /// New policy.
+        enabled: bool,
+    },
 }
 #[derive(Serialize)]
 struct Request<'a> {
     version: u8,
     token: &'a str,
     action: Action,
+}
+/// Bounds in compositor logical coordinates (not a captured image).
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct Geometry {
+    /// Left edge.
+    pub x: i32,
+    /// Top edge.
+    pub y: i32,
+    /// Width in logical pixels.
+    pub width: i32,
+    /// Height in logical pixels.
+    pub height: i32,
 }
 /// Compositor-owned window state, joined to metadata using identifier.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -51,6 +77,18 @@ pub struct WindowState {
     pub minimized: bool,
     /// Whether currently selected in the active workspace.
     pub active: bool,
+    /// A window currently placed by automatic tiling.
+    #[serde(default)]
+    pub tiled: bool,
+    /// Compositor-owned manual placement preference.
+    #[serde(default)]
+    pub placement: Option<String>,
+    /// Best-known compositor geometry; absent when unavailable.
+    #[serde(default)]
+    pub geometry: Option<Geometry>,
+    /// Actual mapped buffer geometry when available; hidden windows need not have one.
+    #[serde(default)]
+    pub committed_geometry: Option<Geometry>,
 }
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -82,23 +120,37 @@ pub struct ControlSnapshot {
     pub windows: Vec<WindowState>,
     /// Error without secret or raw payload details.
     pub error: Option<String>,
+    /// Per-workspace tiling policy, when supported by the compositor.
+    #[serde(default)]
+    pub tiling: Option<[bool; 4]>,
+    /// Logical output width.
+    #[serde(default)]
+    pub output_width: i32,
+    /// Logical output height.
+    #[serde(default)]
+    pub output_height: i32,
+    #[serde(default)]
+    pub(crate) toggle_overview: bool,
     #[serde(default)]
     pub(crate) media_keys: Vec<MediaKey>,
 }
 /// Lightweight sender and in-memory view. Dropping it stops the worker.
+#[derive(Clone)]
 pub struct ShellControl {
     sender: mpsc::SyncSender<Action>,
     shared: Arc<Mutex<ControlSnapshot>>,
     volume_event: Arc<Mutex<Option<MediaKey>>>,
+    overview_event: Arc<Mutex<bool>>,
 }
 impl ShellControl {
     /// Connect only when a nested compositor explicitly provided both credentials.
     pub fn from_environment() -> Option<Self> {
-        Self::with_services(None, false)
+        Self::with_services(None, false, false)
     }
     pub(crate) fn with_services(
         media: Option<crate::services::media::Handle>,
         volume_osd: bool,
+        overview: bool,
     ) -> Option<Self> {
         if !crate::live_tasks::nested_display_selected() {
             return None;
@@ -121,6 +173,8 @@ impl ShellControl {
         let view = shared.clone();
         let volume_event = Arc::new(Mutex::new(None));
         let volume = volume_event.clone();
+        let overview_event = Arc::new(Mutex::new(false));
+        let overview_pending = overview_event.clone();
         std::thread::Builder::new()
             .name("bd-shell-control".into())
             .spawn(move || {
@@ -128,7 +182,7 @@ impl ShellControl {
                     let action = match receiver.recv_timeout(Duration::from_millis(250)) {
                         Ok(action) => action,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            if media.is_some() || volume_osd {
+                            if media.is_some() || volume_osd || overview {
                                 Action::PollMedia
                             } else {
                                 Action::Snapshot
@@ -143,6 +197,10 @@ impl ShellControl {
                             ..Default::default()
                         });
                     if snapshot.ok {
+                        if overview && std::mem::take(&mut snapshot.toggle_overview) {
+                            let mut pending = overview_pending.lock().unwrap();
+                            *pending = !*pending;
+                        }
                         for key in snapshot.media_keys.drain(..) {
                             if key.volume() {
                                 // Coalesce repeated hardware key observations;
@@ -156,6 +214,7 @@ impl ShellControl {
                         }
                     } else {
                         *volume.lock().unwrap() = None;
+                        *overview_pending.lock().unwrap() = false;
                     }
                     *view.lock().unwrap() = snapshot;
                 }
@@ -165,6 +224,7 @@ impl ShellControl {
             sender,
             shared,
             volume_event,
+            overview_event,
         })
     }
     /// Get the latest snapshot without blocking the UI on I/O.
@@ -173,6 +233,9 @@ impl ShellControl {
     }
     pub(crate) fn take_volume_event(&self) -> Option<MediaKey> {
         self.volume_event.lock().unwrap().take()
+    }
+    pub(crate) fn take_overview_event(&self) -> bool {
+        std::mem::take(&mut *self.overview_event.lock().unwrap())
     }
     /// Enqueue a deliberately selected action; never retry a full queue.
     pub fn send(&self, action: Action) -> bool {
@@ -217,6 +280,26 @@ fn requests_are_typed_and_no_shell_command_exists() {
     assert_eq!(value["action"]["kind"], "activate");
     assert_eq!(value["action"]["id"], "window-1");
     assert_eq!(value["version"], 1);
+}
+
+#[test]
+fn workspace_requests_match_additive_wire_contract() {
+    assert_eq!(
+        serde_json::to_value(Action::MoveWindow {
+            id: "fixture".into(),
+            workspace: 3
+        })
+        .unwrap(),
+        serde_json::json!({"kind":"move_window","id":"fixture","workspace":3})
+    );
+    assert_eq!(
+        serde_json::to_value(Action::SetTiling {
+            workspace: 1,
+            enabled: true
+        })
+        .unwrap(),
+        serde_json::json!({"kind":"set_tiling","workspace":1,"enabled":true})
+    );
 }
 
 #[test]

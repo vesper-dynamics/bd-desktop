@@ -10,6 +10,8 @@ mod service_preview;
 mod status;
 pub use service_preview::ServicePreview;
 mod osd;
+mod overview;
+mod overview_model;
 mod theme_picker;
 mod tray;
 mod wallpaper;

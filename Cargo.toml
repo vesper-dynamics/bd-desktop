@@ -25,6 +25,7 @@ jiff = "=0.2.46"
 
 [dev-dependencies]
 wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
+wayland-protocols-plasma = { version = "=0.3.12", features = ["client"] }
 tempfile = "=3.27.0"
 wayland-server = "=0.31.14"
 

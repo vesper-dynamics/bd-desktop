@@ -98,6 +98,42 @@ The command preview includes the terminal, original argv and declared working di
 
 For the interactive panel, build this project and run the cooperating-shell example in [bd-compositor](https://github.com/vesper-dynamics/bd-compositor#cooperating-shell-with-live-task-controls). Ordinary nested applications never inherit the shell control capability from the launcher. No control request is produced by a snapshot, search, or passive observation. The integration map's optional nested smoke test verified both a real GPUI window and mapped panel plus the compositor controls in a separate virtual KWin session.
 
+### Live workspace overview
+
+In a cooperating Baby Dragon panel, choose **Workspaces** or press
+**Super+Shift+W** to open/close the workspace overview. It is a non-reserving
+overlay, not an application window. Escape closes it; Tab/Shift+Tab and
+Enter/Space navigate and activate its accessible controls.
+
+The four cards show compositor-reported active workspace, live window titles
+and minimized/tiled/manual-placement state. The small diagrams are **window
+geometry schematics, not screenshots or live thumbnails**. The active card
+uses mapped buffer bounds where known; hidden cards use compositor-reported
+remembered or planned positions. Missing geometry stays unknown. No window
+contents are captured.
+
+Each card's **Switch/Return** selects that workspace and closes only after
+the compositor confirms the switch. **Tiling on/off** explicitly changes
+only that workspace's policy; floating remains the default. Select a window's
+listing, then choose **Focus** (restore/focus and switch), or **Move to 1–4**.
+Move stays in the overview and refreshes its actual destination; it does
+not implicitly activate the moved window. **Super+Shift+T** toggles tiling
+for the current workspace. These fixed shifted shortcuts do not conflict
+with the existing editable Super/Alt shortcut bindings.
+
+All actions use stable compositor identifiers and a fresh authenticated
+snapshot; busy actions are not repeated and stale/missing window or
+workspace state is refused. Old cooperating compositors without additive
+layout data still show the basic switch/focus cards, but do not expose
+unsupported tiling or move actions.
+
+`./scripts/overview-smoke` tests the actual overlay with three disposable
+Wayland app windows and real input on a separate virtual KWin seat, using
+fresh mount/network/PID namespaces, no host display or input. It verifies
+geometry, non-reserving keyboard scope, real global shortcuts, Escape,
+Tab/Enter, and actual UI-driven tiling, window moves, focus and switching.
+The synthetic captures under the test's target directory are not user data.
+
 Use `--theme ocean` (or any name listed by `--help`) to select the shared palette for the panel, launcher or preview without changing the host desktop.
 
 ## Daily-driver nested session

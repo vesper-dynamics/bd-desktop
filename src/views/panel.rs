@@ -26,6 +26,7 @@ pub(super) struct Panel {
     pub(super) tray_surface: super::tray::TraySurface,
     pub(super) theme_surface: super::theme_picker::ThemeSurface,
     pub(super) osd: super::osd::Surface,
+    pub(super) overview: super::overview::Surface,
 }
 impl Panel {
     fn open_launcher(&mut self, cx: &mut Context<Self>) {
@@ -66,6 +67,14 @@ impl Panel {
             });
         })
         .detach();
+    }
+    fn toggle_overview(&mut self, cx: &mut Context<Self>) {
+        let tasks = self
+            .tasks
+            .as_ref()
+            .map(|t| t.snapshot())
+            .unwrap_or_default();
+        self.overview.toggle(self.control.as_ref(), &tasks, cx);
     }
     fn task_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::shell_control::Action;
@@ -190,6 +199,23 @@ impl gpui::Render for Panel {
                 },
                 cx.listener(|panel, _, _, cx| panel.open_launcher(cx)),
             ))
+            .when(self.control.is_some(), |d| {
+                d.child(action_button(
+                    "workspace-overview",
+                    "Workspaces",
+                    ButtonVariant::Secondary,
+                    if self
+                        .control
+                        .as_ref()
+                        .is_some_and(|control| control.snapshot().ok)
+                    {
+                        ActionAvailability::Ready
+                    } else {
+                        ActionAvailability::Disabled
+                    },
+                    cx.listener(|panel, _, _, cx| panel.toggle_overview(cx)),
+                ))
+            })
             .child(self.task_strip(cx))
             .when_some(self.media.as_ref(), |root, service| {
                 root.child(super::media::strip(service))
@@ -440,6 +466,17 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                                 .control
                                 .as_ref()
                                 .and_then(|control| control.take_volume_event());
+                            let tasks = panel
+                                .tasks
+                                .as_ref()
+                                .map(|t| t.snapshot())
+                                .unwrap_or_default();
+                            panel.overview.refresh(snapshot.as_ref(), &tasks, cx);
+                            if panel.control.as_ref().is_some_and(
+                                crate::shell_control::ShellControl::take_overview_event,
+                            ) {
+                                panel.toggle_overview(cx);
+                            }
                             panel.osd.refresh(
                                 snapshot.as_ref(),
                                 volume_key,
@@ -458,7 +495,11 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
             })
             .detach();
             let control = if live_tasks || media.is_some() || volume_osd {
-                crate::shell_control::ShellControl::with_services(media.clone(), volume_osd)
+                crate::shell_control::ShellControl::with_services(
+                    media.clone(),
+                    volume_osd,
+                    live_tasks,
+                )
             } else {
                 None
             };
@@ -479,6 +520,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 tray_surface: Default::default(),
                 theme_surface: Default::default(),
                 osd: super::osd::Surface::new(bottom),
+                overview: Default::default(),
                 control,
             }
         })
