@@ -1,5 +1,7 @@
 //! GPUI shell views. Only the host opens layer surfaces or launches applications.
+mod activity_book;
 mod attention;
+pub use activity_book::open_activity_book;
 mod calendar;
 pub use attention::{AttentionView, open_attention};
 mod launcher;

@@ -7,8 +7,9 @@ use bd_desktop::{
 };
 use std::{path::PathBuf, thread, time::Duration};
 
-const APPS: [(&str, &str); 13] = [
+const APPS: [(&str, &str); 14] = [
     ("org.babydragon.launcher.window.desktop", "bd-desktop"),
+    ("org.babydragon.activity.desktop", "bd-desktop"),
     ("org.babydragon.weft.desktop", "weft"),
     ("org.babydragon.synweft.desktop", "synweft"),
     ("org.babydragon.player.desktop", "bd-player"),
@@ -48,6 +49,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(spec.args, ["weft"]);
         } else {
             assert_eq!(spec.program, command);
+            if id == "org.babydragon.activity.desktop" {
+                assert_eq!(spec.args, ["--activity-book"]);
+            }
         }
     }
     let mut model = Launcher::new(catalog);
@@ -62,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(model.pending.is_some());
     model.search("Baby Dragon Files");
     assert!(model.take_launch().is_none());
-    println!("PASS thirteen staged entries, exact launch destinations, search and cancellation");
+    println!("PASS fourteen staged entries, exact launch destinations, search and cancellation");
     if !launch {
         return Ok(());
     }

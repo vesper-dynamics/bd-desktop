@@ -41,6 +41,11 @@ grep -Fx 'Exec=bd-desktop --launcher' "$entry" >/dev/null
 grep -Fx 'StartupWMClass=org.babydragon.launcher.window' "$entry" >/dev/null
 grep -Fx 'Icon=org.babydragon.launcher.window' "$entry" >/dev/null
 cmp assets/icons/hicolor/scalable/apps/org.babydragon.launcher.window.svg "$package/share/icons/hicolor/scalable/apps/org.babydragon.launcher.window.svg"
+activity="$package/share/applications/org.babydragon.activity.desktop"
+cmp assets/org.babydragon.activity.desktop "$activity"
+grep -Fx 'Exec=bd-desktop --activity-book' "$activity" >/dev/null
+test -f "$package/share/icons/hicolor/scalable/apps/org.babydragon.activity.svg"
 if command -v desktop-file-validate >/dev/null 2>&1; then
+    desktop-file-validate "$activity"
     desktop-file-validate "$entry"
 fi

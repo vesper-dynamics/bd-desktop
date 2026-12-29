@@ -323,3 +323,29 @@ stale effect. Metadata titles are display-only, not parsed as file or shell
 commands. The test uses a disposable private bus and synthetic metadata.
 
 The repository mark is a scalable interim launcher icon; staged installations retain approved raster icons at their supplied sizes when available. It is not the missing Concept B artwork. Nothing is installed into the host automatically.
+
+### Activity
+Open **Activity** from Apps, or run `bd-desktop --activity-book`. The
+cooperating Baby Dragon desktop records normal local activity automatically:
+first observation after system startup, desktop start, known installed
+apps appearing/disappearing or receiving focus, and workspace switches.
+With the existing system-status service enabled, read-only systemd queries
+observe failures and recoveries of NetworkManager, Bluetooth and CUPS.
+No raw journal, window title, browser URL, document contents, keystrokes,
+clipboard or command line is captured. Unknown app IDs are omitted; a
+window disappearing does not establish why it closed.
+
+![Actual synthetic Activity timeline](assets/screenshots/activity-book.png)
+
+The book groups repeated events, keeps 30 days / up to 2048 compact rows,
+and identifies omitted activity. Pause recording or explicitly Clear history
+from its own window. It uses `$XDG_STATE_HOME/baby-dragon/activity-book`
+(default `~/.local/state/baby-dragon/activity-book`). The explicit
+`bd-desktop --activity-context` command emits a bounded structured local
+projection, with no raw boot ID or automatic external transfer. No model
+or embedding service is required. `--activity-book-preview` opens synthetic
+read-only content; ordinary launcher/preview never records activity.
+The private `./scripts/activity-book-smoke` proves actual nested transitions,
+a model-neutral packet and the deliberate pause/clear UI. Package-update
+events, richer semantic sources, and per-activity focus restoration are
+future integrations; no physical session or real systemd host bus was used in tests.

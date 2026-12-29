@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Activity
+GenericName=Activity Book
+Comment=See what happened on your desktop
+Exec=bd-desktop --activity-book
+TryExec=bd-desktop
+Icon=org.babydragon.activity
+Terminal=false
+Categories=System;
+StartupWMClass=org.babydragon.activity
+Keywords=history;timeline;system;events;

@@ -98,3 +98,19 @@ smoke tested Settings interaction, 3 workspace slots, pin ordering,
 explicit save, bottom dock and reservation, calendar and app launch.
 Private notification toast/replacement/close and tray host passed.
 No physical session or host configuration changed.
+
+## Real local Activity Book
+The cooperating panel now tracks catalog-matched app visibility/focus and
+workspace changes, without persisted window titles, paths or process data.
+A dedicated bounded background queue owns book writes; feed gaps remain
+visible rather than inventing closes on disconnect. The selected read-only
+systemd status adapter uses a unique bus owner and single ActiveState
+property query for three known units; it never starts units or reads raw
+logs. The independent Activity app is staged with its own desktop entry,
+uses the shared private store and offers explicit pause/clear with review.
+The local activity-context command uses bd-context's deterministic bounded
+projection. No default model/network or host system mutation. The private
+actual timeline test covers app open/close and workspace changes, title
+exclusion, bounded context, pause and explicit clear; a private D-Bus test
+exercises selected service failure and recovery. Live service effects,
+full per-activity context restoration, updates and real hardware remain open.

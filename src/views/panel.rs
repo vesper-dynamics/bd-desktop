@@ -14,6 +14,7 @@ use std::{rc::Rc, time::Duration};
 
 pub(super) struct Panel {
     catalog: Rc<Catalog>,
+    activity_book: Option<crate::activity_book::Recorder>,
     layout: Layout,
     defaults: Layout,
     layout_store: Option<Store>,
@@ -806,11 +807,15 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                                 .control
                                 .as_ref()
                                 .and_then(|control| control.take_volume_event());
-                            let tasks = panel
+                            let task_snapshot = panel
                                 .tasks
                                 .as_ref()
                                 .map(|t| t.snapshot())
                                 .unwrap_or_default();
+                            if let Some(book) = &mut panel.activity_book {
+                                book.observe(&task_snapshot, snapshot.as_ref(), &panel.catalog);
+                            }
+                            let tasks = task_snapshot;
                             panel.overview.refresh(snapshot.as_ref(), &tasks, cx);
                             if panel.control.as_ref().is_some_and(
                                 crate::shell_control::ShellControl::take_overview_event,
@@ -844,8 +849,14 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
             } else {
                 None
             };
+            let activity_book = if tasks.is_some() && control.is_some() {
+                crate::activity_book::Recorder::start(system_status)
+            } else {
+                None
+            };
             let mut panel = Panel {
                 catalog,
+                activity_book,
                 surface_layout: (layout.edge, layout.presentation),
                 layout,
                 defaults,

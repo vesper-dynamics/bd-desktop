@@ -66,7 +66,7 @@ fn main() {
         });
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "bd-desktop [--attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a passive wallpaper layer using the shared approved image, or the themed fallback. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --panel-edge top|bottom overrides the saved startbar position for this launch. --panel-default-edge top|bottom and --panel-default-reserve provide fallback layout defaults; saved panel.json otherwise wins. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --media-controls opts in to the private-session bd-player Now Playing strip. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
+            "bd-desktop [--activity-book | --activity-book-preview | --activity-context | --attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a passive wallpaper layer using the shared approved image, or the themed fallback. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --panel-edge top|bottom overrides the saved startbar position for this launch. --panel-default-edge top|bottom and --panel-default-reserve provide fallback layout defaults; saved panel.json otherwise wins. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --media-controls opts in to the private-session bd-player Now Playing strip. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
         );
         println!(
             "--theme NAME selects a color palette: {}",
@@ -74,6 +74,23 @@ fn main() {
         );
         return;
     }
+    if args == ["--activity-context"]
+        && theme.is_none()
+        && terminal.is_none()
+        && panel_edge.is_none()
+        && default_edge.is_none()
+    {
+        match bd_desktop::activity_context_packet() {
+            Ok(packet) => println!("{}", String::from_utf8_lossy(&packet)),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    let activity_book = args.iter().any(|a| a == "--activity-book");
+    let activity_preview = args.iter().any(|a| a == "--activity-book-preview");
     let attention = args.iter().any(|a| a == "--attention-preview");
     let panel = args.iter().any(|a| a == "--panel");
     let launcher = args.iter().any(|a| a == "--launcher");
@@ -90,7 +107,9 @@ fn main() {
     if args.iter().any(|a| {
         !matches!(
             a.as_str(),
-            "--attention-preview"
+            "--activity-book"
+                | "--activity-book-preview"
+                | "--attention-preview"
                 | "--launcher"
                 | "--panel"
                 | "--reserve"
@@ -118,6 +137,8 @@ fn main() {
             || default_reserve))
         || (audio_controls && !system_status)
         || ((single_enter || terminal.is_some()) && !(panel || launcher))
+        || ((activity_book || activity_preview)
+            && (panel || launcher || attention || (activity_book && activity_preview)))
         || (panel && launcher)
         || (attention && (panel || launcher))
     {
@@ -163,6 +184,8 @@ fn main() {
                     tray,
                 },
             );
+        } else if activity_book || activity_preview {
+            bd_desktop::views::open_activity_book(cx, activity_preview);
         } else if attention {
             bd_desktop::views::open_attention(cx);
         } else if launcher {

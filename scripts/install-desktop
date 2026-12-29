@@ -29,4 +29,7 @@ for icon in "$root"/assets/icons/hicolor/*/apps/"$id.png"; do
     size=$(basename "$(dirname "$(dirname "$icon")")")
     install -D -m 644 "$icon" "$prefix/share/icons/hicolor/$size/apps/$id.png"
 done
-echo "Staged $id in $prefix"
+activity=org.babydragon.activity
+install -D -m 644 "$root/assets/$activity.desktop" "$prefix/share/applications/$activity.desktop"
+install -D -m 644 "$root/assets/icons/hicolor/scalable/apps/$activity.svg" "$prefix/share/icons/hicolor/scalable/apps/$activity.svg"
+echo "Staged $id and $activity in $prefix"
