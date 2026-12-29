@@ -219,6 +219,10 @@ impl gpui::Render for LauncherView {
                                     let clicked = host.clone();
                                     div()
                                         .id(("application-row", index))
+                                        // UniformList lays items out as individual roots;
+                                        // explicitly fill the viewport rather than measuring
+                                        // each row at its own intrinsic content width.
+                                        .w_full()
                                         .h(px(42.))
                                         .when(view.state.selected == Some(row_index), |d| {
                                             d.bg(color(Role::Raised))
@@ -232,6 +236,7 @@ impl gpui::Render for LauncherView {
                                             div()
                                                 .w(px(24.))
                                                 .h(px(24.))
+                                                .flex_none()
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
@@ -255,16 +260,18 @@ impl gpui::Render for LauncherView {
                                         .child(
                                             div()
                                                 .flex_1()
-                                                .min_w(px(80.))
+                                                .min_w(px(0.))
                                                 .overflow_hidden()
                                                 .flex()
                                                 .flex_col()
-                                                .child(SharedString::from(match &app.launch {
-                                                    Ok(_) => app.name.clone(),
-                                                    Err(reason) => {
-                                                        format!("{} · {reason}", app.name)
-                                                    }
-                                                }))
+                                                .child(div().truncate().child(SharedString::from(
+                                                    match &app.launch {
+                                                        Ok(_) => app.name.clone(),
+                                                        Err(reason) => {
+                                                            format!("{} · {reason}", app.name)
+                                                        }
+                                                    },
+                                                )))
                                                 .when(
                                                     !app.generic_name.is_empty()
                                                         || !app.comment.is_empty(),
@@ -273,7 +280,7 @@ impl gpui::Render for LauncherView {
                                                             div()
                                                                 .text_size(px(11.))
                                                                 .text_color(color(Role::Muted))
-                                                                .overflow_hidden()
+                                                                .truncate()
                                                                 .child(SharedString::from(
                                                                     if app.generic_name.is_empty() {
                                                                         app.comment.clone()

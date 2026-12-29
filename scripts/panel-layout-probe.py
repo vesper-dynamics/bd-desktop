@@ -50,6 +50,35 @@ values={name:float(re.search(rf'"{name}" d (-?[0-9.]+)',info)[1]) for name in ("
 assert values["width"]==state["output_width"] and 0<=values["height"]-state["output_height"]<=64
 offset=(values["x"],values["y"]+values["height"]-state["output_height"])
 def click(x,y):key("click",x+offset[0],y+offset[1])
+# The two differently sized fixture titles must share one trailing action
+# column when actually rendered by the nested launcher.
+click(60,22)
+wait(lambda:snapshot()["mapped_layers"]==2,"real launcher mapped")
+shot("launcher-column")
+area=state["work_area"]
+launcher_x=area["x"]+(area["width"]-540)//2
+launcher_y=area["y"]+(area["height"]-460)//2
+try:
+    from PIL import Image
+except ImportError:
+    print("Optional launcher alignment pixel check skipped: Pillow unavailable")
+else:
+    with Image.open(logs/"launcher-column.png") as image:
+        image=image.convert("RGB")
+        # The 540x460 launcher is centered in the logical work area.
+        # Its Preview buttons are inset 8px from the Close column by row padding.
+        close_right=launcher_x+523
+        close_y=launcher_y+31
+        border=image.getpixel((close_right,close_y))
+        assert border!=image.getpixel((close_right+1,close_y)), "fixture close border"
+        action_right=close_right-8
+        for center in (launcher_y+123,launcher_y+165):
+            assert image.getpixel((action_right,center))==border, "Preview not right aligned"
+            assert image.getpixel((action_right+1,center))!=border, "Preview extends beyond column"
+        print("PASS differently sized launcher titles share a flush-right Preview column")
+assert not snapshot()["windows"],"opening launcher unexpectedly launched an app"
+click(launcher_x+494,launcher_y+31)
+wait(lambda:snapshot()["mapped_layers"]==1,"launcher closed")
 # The fixed Layout button sits at the trailing right edge.
 click(state["output_width"]-40,22)
 wait(lambda:snapshot()["mapped_layers"]==2,"real layout editor mapped")

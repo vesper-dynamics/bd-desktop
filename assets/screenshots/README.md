@@ -9,6 +9,9 @@ approved Vesper Dusk 16:9 wallpaper and the actual Baby Dragon app artwork.
 
 - `desktop.png`: real nested desktop with a configured centered dock
   and launcher listing seven staged Desktop Entry files; no app content opened.
+  Refreshed from the launcher implementation in this revision after making
+  each virtual list row fill the viewport. All seven Preview button borders
+  were verified at the same right-edge pixel coordinate.
 - `workspace-overview.png`: real Vesper Edit and Foot windows in a tiled
   workspace, actual Files and Notes windows on adjacent workspaces, with an
   empty fourth workspace selected over the wallpaper. The overview uses real
