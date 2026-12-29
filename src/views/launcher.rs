@@ -41,14 +41,7 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| {
-            TextField::new(
-                "Applications",
-                "Search name, keyword or category…",
-                "",
-                1024,
-                cx,
-            )
-            .unwrap()
+            TextField::new("Apps", "Search name, keyword or category…", "", 1024, cx).unwrap()
         });
         let focus = search.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
@@ -198,7 +191,7 @@ impl gpui::Render for LauncherView {
             .text_color(color(Role::Body))
             .child(
                 row()
-                    .child(div().flex_1().text_size(px(18.)).child("Applications"))
+                    .child(div().flex_1().text_size(px(18.)).child("Apps"))
                     .child(action_button(
                         "close-launcher",
                         "Close",

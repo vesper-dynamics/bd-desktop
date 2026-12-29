@@ -98,7 +98,7 @@ Start the nested compositor first and use the socket it prints, for example:
 WAYLAND_DISPLAY=bd-dragon-1 cargo run --locked -- --panel --reserve --live-tasks
 ```
 
-Live task titles are read only from that explicitly selected private nested socket, never from Plasma. Metadata updates atomically on protocol Done and disappears on Closed. The manually launched panel is read-only. When explicitly launched by bd-compositor with --shell-program, the private control capability enables task buttons and four workspace pills; the active window button minimizes, an inactive or minimized window button switches/restores focus.
+Live task titles are read only from that explicitly selected private nested socket, never from Plasma. Metadata updates atomically on protocol Done and disappears on Closed. The manually launched panel is read-only. When explicitly launched by bd-compositor with --shell-program, the private control capability enables task buttons and workspace pills when multiple workspaces are enabled or in use; the active window button minimizes, an inactive or minimized window button switches/restores focus.
 
 Up/Down navigates enabled results; Enter previews then a separate Enter confirms, Escape cancels the preview or closes the launcher. An opt-in `--single-enter` launches directly on Enter. Holding Enter never repeatedly launches. To enable terminal entries, configure a terminal executable and any literal prefix arguments:
 
@@ -114,20 +114,23 @@ For the interactive panel, build this project and run the cooperating-shell exam
 
 ### Configurable panel and dock
 
-![Actual panel layout editor, with placement, dock style, reserve controls, and reorderable applets](assets/screenshots/panel-layout.png)
+![Actual Settings Taskbar page, with placement, dock style, workspaces and reorderable items](assets/screenshots/panel-layout.png)
 
-*The live editor in the same disposable nested session; changes stay in a draft until explicit Save.*
+*The Settings app in a disposable nested session; changes stay in a draft until explicit Save taskbar.*
 
-Menus open adjacent to the control that launched them, at either edge or on the dock. They slide a short distance away from the panel and fade in; reduced-motion settings skip the animation. Click an already-open quick menu control again to close it; the larger layout editor preserves its draft until deliberately closed. The obsolete Quit shell applet is no longer displayed; old saved layouts are read without rewriting their file.
+Menus open next to the control that launched them and gently slide away from
+the panel; reduced motion skips the animation. The normal taskbar is quiet:
+Apps, pinned and running apps, a notification bell, compact status, active
+background apps and clock. An empty tray is hidden, and Now Playing is optional.
+There is no appearance, layout, Quit, or Workspaces menu button.
 
-A cooperating Baby Dragon panel includes a fixed **Layout** button. Move
-applets earlier/later, remove or add named existing applets, and switch
-between a full-width panel and a centered dock at the top or bottom.
-The independent **Reserve edge** control determines whether maximized
-applications avoid the 44 logical-pixel edge; a reserving dock intentionally
-reserves the whole edge. The dock has a bounded width and a scrollable applet
-strip; the Layout button always stays reachable. Reorder or remove applets
-to fit a smaller display.
+Open **Settings → Taskbar** (or `bd-settings --page taskbar`) to configure
+placement, full-width taskbar or centered dock, reserved edge, order of items,
+and one to four workspace slots. A single workspace has no pill. The taskbar
+also preserves access to an occupied or active workspace outside the selected
+count; the compositor never closes or moves windows when a count changes.
+The four underlying compositor slots remain available via shortcuts and
+the overview. The taskbar reserves 44 logical pixels only when requested.
 
 The **Pinned apps** tab searches installed, launchable Desktop Entry rows.
 Add up to eight distinct entries, reorder or remove them, and place the Pins
@@ -136,9 +139,9 @@ a dock otherwise shows a short name. Clicking a pin opens the same exact
 argv launch review as the launcher, and a separate Launch action is required.
 No pin stores an executable command or automatically launches on startup.
 
-**Save layout** is the only editor action that persists and applies the draft.
+**Save taskbar** is the explicit action that persists the draft. The running desktop observes the saved file and applies it live.
 **Revert draft** discards unsaved edits, **Reset draft** stages defaults, and
-Close/Escape discards unapplied changes. Saving a different placement/style
+closing Settings discards unapplied changes. Saving a different placement/style
 replaces only the panel layer, preserving the existing shell/service state.
 The persistent version-1 document is `$XDG_CONFIG_HOME/baby-dragon/panel.json`
 (or `$HOME/.config/baby-dragon/panel.json`). Reads never create files; Save
@@ -152,7 +155,7 @@ read or changed. No layout enables services that weren't explicitly opted in.
 `--panel-default-edge top|bottom` and `--panel-default-reserve` choose startup
 fallbacks; valid saved layout wins. `--panel-edge top|bottom` and `--reserve`
 are explicit launch-only overrides. They do not write the file. The default
-layout retains the ordinary taskbar, overview and enabled service applets.
+layout retains ordinary taskbar items and only service indicators with something useful to show.
 
 The standalone local icon resolver respects a valid intentional
 `BD_ICON_THEME` override, otherwise the shared appearance setting
@@ -162,8 +165,8 @@ host icon theme. Missing icons use labels/glyphs. Layouts are session-shell
 preferences, separate from shared appearance bundles.
 
 `./scripts/panel-layout-smoke` uses only disposable XDG data/settings and
-a fresh virtual KWin/Baby Dragon seat. It exercises actual draft editing,
-applet and pin ordering, explicit Save, real bottom dock geometry/work-area
+a fresh virtual KWin/Baby Dragon seat. It exercises actual Settings draft editing,
+workspace count and pin ordering, explicit Save, real bottom dock geometry/work-area
 and exact launcher review. The optional Pillow screenshot checks inspect
 synthetic icon color changes. Physical displays, multi-panel placement,
 vertical edges and automatic hide are not covered.
@@ -174,7 +177,7 @@ vertical edges and automatic hide are not covered.
 
 *The overview reads real compositor layout metadata. The rectangles are geometry schematics, not captured window thumbnails.*
 
-In a cooperating Baby Dragon panel, choose **Workspaces** or press
+In a cooperating Baby Dragon panel, press
 **Super+Shift+W** to open/close the workspace overview. It is a non-reserving
 overlay, not an application window. Escape closes it; Tab/Shift+Tab and
 Enter/Space navigate and activate its accessible controls.

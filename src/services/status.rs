@@ -24,7 +24,7 @@ fn network_label(state: u32, connectivity: u32) -> &'static str {
         20 | 30 => "Disconnected",
         40 => "Connecting",
         50..=70 => match connectivity {
-            4 => "Online",
+            4 => "Internet connected",
             3 => "Limited",
             2 => "Portal",
             1 => "No internet",
@@ -103,7 +103,7 @@ impl Handle {
                     muted: false,
                     sink: None,
                 }),
-                network: Some("Online"),
+                network: Some("Internet connected"),
                 battery: Some(78),
                 on_battery: Some(true),
                 notice: String::new(),
@@ -204,7 +204,7 @@ mod tests {
     use super::*;
     #[test]
     fn network_status_labels() {
-        assert_eq!(network_label(70, 4), "Online");
+        assert_eq!(network_label(70, 4), "Internet connected");
         assert_eq!(network_label(20, 4), "Disconnected");
     }
     struct NetworkFixture;
@@ -269,7 +269,7 @@ mod tests {
             .build()
             .unwrap();
         read_system(&client, &mut s);
-        assert_eq!(s.network, Some("Online"));
+        assert_eq!(s.network, Some("Internet connected"));
         assert_eq!(s.on_battery, Some(true));
         assert_eq!(s.battery, Some(78));
     }

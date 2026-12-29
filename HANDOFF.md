@@ -82,3 +82,19 @@ actual top/bottom launcher and calendar toggle/position, dock offset,
 pin review, explicit layout save, and independent app launch. Private
 overview smoke also passed. Physical input and animation perception remain
 for everyday use; no host session was changed.
+
+## Everyday taskbar
+The default is Apps, pinned/open apps, a notification bell, useful compact
+status, active tray entries and clock. Now Playing is optional. Theme,
+Layout and Workspaces buttons are gone; Settings owns configuration. One
+workspace has no pill; selecting more in Settings enables their slots,
+and active or occupied slots remain reachable even outside that count.
+The fixed compositor workspace set and overview shortcuts are unchanged.
+The old layout keys migrate in memory without writes. The desktop watches
+the bounded saved layout, retaining its existing live service workers
+through reanchoring. The shared Settings editor writes only on Save.
+Strict check passed 37 unit and 7 catalog tests; isolated panel-layout
+smoke tested Settings interaction, 3 workspace slots, pin ordering,
+explicit save, bottom dock and reservation, calendar and app launch.
+Private notification toast/replacement/close and tray host passed.
+No physical session or host configuration changed.

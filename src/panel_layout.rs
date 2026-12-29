@@ -36,23 +36,21 @@ pub(crate) enum Applet {
     Quit,
 }
 impl Applet {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 8] = [
         Self::Applications,
-        Self::Overview,
-        Self::Tasks,
         Self::Pins,
+        Self::Tasks,
         Self::Media,
         Self::Notifications,
         Self::Status,
         Self::Tray,
-        Self::Theme,
         Self::Clock,
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Applications => "Applications",
+            Self::Applications => "Apps",
             Self::Overview => "Workspace overview",
-            Self::Tasks => "Workspaces & tasks",
+            Self::Tasks => "Open apps & workspaces",
             Self::Pins => "Pinned apps",
             Self::Media => "Now playing",
             Self::Notifications => "Notifications",
@@ -75,6 +73,9 @@ pub(crate) struct Layout {
     pub applets: Vec<Applet>,
     /// Stable desktop-entry IDs only. No commands or paths are persisted.
     pub pins: Vec<String>,
+    /// Number of explicitly enabled workspace slots.
+    #[serde(default = "one_workspace")]
+    pub workspaces: usize,
 }
 impl Layout {
     pub fn defaults(bottom: bool, reserve: bool) -> Self {
@@ -87,13 +88,18 @@ impl Layout {
             },
             presentation: Presentation::Panel,
             reserve,
-            applets: Applet::ALL.to_vec(),
+            applets: Applet::ALL
+                .into_iter()
+                .filter(|a| *a != Applet::Media)
+                .collect(),
             pins: Vec::new(),
+            workspaces: 1,
         }
     }
     pub fn validate(&self) -> bool {
         self.version == 1
-            && self.applets.len() <= Applet::ALL.len() + 1
+            && self.applets.len() <= Applet::ALL.len() + 3
+            && (1..=4).contains(&self.workspaces)
             && self.applets.iter().collect::<BTreeSet<_>>().len() == self.applets.len()
             && self.pins.len() <= MAX_PINS
             && self.pins.iter().all(|id| valid_pin(id))
@@ -127,6 +133,9 @@ impl Layout {
         }
     }
 }
+fn one_workspace() -> usize {
+    1
+}
 fn valid_pin(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 256
@@ -147,6 +156,18 @@ fn reorder<T>(items: &mut [T], index: usize, forward: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn default_taskbar_is_quiet_and_extra_workspaces_are_explicit() {
+        let mut layout = Layout::defaults(true, true);
+        assert_eq!(layout.workspaces, 1);
+        assert!(!layout.applets.contains(&Applet::Theme));
+        assert!(!layout.applets.contains(&Applet::Overview));
+        assert!(!layout.applets.contains(&Applet::Media));
+        assert!(layout.applets.contains(&Applet::Clock));
+        assert!(layout.applets.contains(&Applet::Notifications));
+        layout.workspaces = 5;
+        assert!(!layout.validate());
+    }
     #[test]
     fn registry_and_order_are_bounded_unique() {
         let mut layout = Layout::defaults(true, true);

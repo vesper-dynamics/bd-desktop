@@ -7,6 +7,7 @@ root="$PWD"
 if [[ "${1:-}" != --isolated ]]; then
     target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
     cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture
+    (cd ../bd-settings && CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-settings)
     comp="$root/../bd-compositor/target/debug/bd-compositor"
     test -x "$comp"
     mkdir -p "$root/target"
@@ -61,4 +62,4 @@ test -S "$XDG_RUNTIME_DIR/bd-dragon-1"
 COMPPID="$comp" python3 "$ROOT/scripts/panel-layout-probe.py"
 kill -0 "$comp"
 INNER
-env -i PATH=/usr/bin:/bin HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="kwin_scripting.debug=true" ROOT="$root" TMPROOT="$tmp" LOGS="$logs" BD_LAYOUT_SMOKE=private COMP="$comp" DESKTOP="$target/debug/bd-desktop" INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" timeout -k 2s 65s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"
+env -i PATH=/usr/bin:/bin HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="kwin_scripting.debug=true" ROOT="$root" TMPROOT="$tmp" LOGS="$logs" BD_LAYOUT_SMOKE=private COMP="$comp" DESKTOP="$target/debug/bd-desktop" SETTINGS="$target/debug/bd-settings" INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" timeout -k 2s 65s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"

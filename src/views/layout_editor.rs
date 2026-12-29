@@ -1,44 +1,53 @@
 //! Explicit staged editor: changes affect the draft until Save.
-use super::panel::Panel;
 use crate::{
     catalog::Catalog,
-    panel_layout::{Applet, Layout, MAX_PINS, Placement, Presentation},
+    panel_layout::{
+        Applet, Layout, MAX_PINS, Placement, Presentation,
+        store::{Review, Store},
+    },
 };
 use bd_gui::{
     ActionAvailability, ButtonVariant, Role, TextField, action_button, card, col, color,
     keyboard_group, row,
 };
-use gpui::{Context, Entity, FocusHandle, WeakEntity, Window, div, prelude::*, px};
+use gpui::{Context, Entity, Window, div, prelude::*, px};
 use std::rc::Rc;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Applets,
     Pins,
 }
-pub(super) struct LayoutView {
-    panel: WeakEntity<Panel>,
-    bottom: bool,
+/// Taskbar Settings page backed by the shell-owned layout contract.
+pub struct LayoutView {
+    store: Option<Store>,
+    review: Review,
+    fixture: bool,
     saved: Layout,
     draft: Layout,
     defaults: Layout,
     catalog: Rc<Catalog>,
     page: Page,
     search: Entity<TextField>,
-    focus: FocusHandle,
     notice: String,
 }
 impl LayoutView {
-    pub(super) fn new(
-        panel: WeakEntity<Panel>,
-        layout: Layout,
-        defaults: Layout,
-        catalog: Rc<Catalog>,
-        notice: String,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let focus = cx.focus_handle();
-        w.focus(&focus, cx);
+    /// Read the saved taskbar layout, or construct a read-only synthetic page.
+    pub fn new(fixture: bool, cx: &mut Context<Self>) -> Self {
+        let defaults = Layout::defaults(true, true);
+        let store = if fixture { None } else { Store::user() };
+        let loaded = store.as_ref().map(|s| s.load(defaults.clone()));
+        let (layout, review, notice) = loaded
+            .map_or((defaults.clone(), Review::Unreadable, String::new()), |l| {
+                (l.layout, l.review, l.notice)
+            });
+        let catalog = Rc::new(if fixture {
+            Catalog {
+                applications: vec![],
+                skipped: 0,
+            }
+        } else {
+            crate::catalog::discover_with_terminal(&crate::catalog::xdg_roots(), None)
+        });
         let search = cx.new(|cx| {
             TextField::new(
                 "Find installed apps",
@@ -51,21 +60,30 @@ impl LayoutView {
         });
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         Self {
-            panel,
-            bottom: false,
+            store,
+            review,
+            fixture,
             saved: layout.clone(),
             draft: layout,
             defaults,
             catalog,
             page: Page::Applets,
             search,
-            focus,
             notice,
         }
     }
-    pub(super) fn with_panel_origin(mut self, bottom: bool) -> Self {
-        self.bottom = bottom;
-        self
+    /// Re-read saved settings without overwriting an unsaved draft.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.draft != self.saved {
+            self.notice = "Revert or save your draft before refreshing.".into();
+        } else if let Some(store) = &self.store {
+            let loaded = store.load(self.defaults.clone());
+            self.saved = loaded.layout.clone();
+            self.draft = loaded.layout;
+            self.review = loaded.review;
+            self.notice = loaded.notice;
+        }
+        cx.notify();
     }
     fn ready(condition: bool) -> ActionAvailability {
         if condition {
@@ -76,36 +94,137 @@ impl LayoutView {
     }
     fn save(&mut self, cx: &mut Context<Self>) {
         let draft = self.draft.clone();
+        if self.fixture {
+            return;
+        }
         match self
-            .panel
-            .update(cx, |panel, cx| panel.save_layout(draft.clone(), cx))
+            .store
+            .as_ref()
+            .ok_or_else(|| "Settings unavailable".to_owned())
+            .and_then(|s| s.save(&self.review, &draft).map_err(|e| e.to_string()))
         {
-            Ok(Ok(())) => {
+            Ok(review) => {
+                self.review = review;
                 self.saved = draft;
-                self.notice = "Layout saved. Applies to this session and future starts.".into();
+                self.notice = "Taskbar saved.".into();
             }
-            Ok(Err(error)) => self.notice = format!("Not saved: {error}"),
-            Err(_) => self.notice = "Panel unavailable; no layout saved.".into(),
+            Err(error) => self.notice = format!("Not saved: {error}"),
         }
         cx.notify();
     }
     fn applets(&self, cx: &mut Context<Self>) -> gpui::Div {
         let selected = self.draft.applets.clone();
-        row().items_stretch().flex_1().min_h(px(0.)).gap_3()
-            .child(card().flex_1().p_2().gap_2().flex().flex_col().child("Visible applets · in order")
-                .child(div().id("visible-applets").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().gap_1()
-                    .children(selected.iter().copied().enumerate().map(|(index,a)|{
-                        row().id(("applet",index)).child(div().flex_1().child(a.label()))
-                            .child(action_button("up","↑",ButtonVariant::Ghost,Self::ready(index>0),cx.listener(move |v,_,_,cx|{v.draft.move_applet(a,false);cx.notify()})).aria_label(format!("Move {} earlier",a.label())))
-                            .child(action_button("down","↓",ButtonVariant::Ghost,Self::ready(index+1<selected.len()),cx.listener(move |v,_,_,cx|{v.draft.move_applet(a,true);cx.notify()})).aria_label(format!("Move {} later",a.label())))
-                            .child(action_button("remove","Remove",ButtonVariant::Secondary,ActionAvailability::Ready,cx.listener(move |v,_,_,cx|{v.draft.remove(a);cx.notify()})).aria_label(format!("Remove {}",a.label())))
-                    }))))
-            .child(card().w(px(220.)).p_2().flex().flex_col().gap_2().child("Available applets")
-                .child(div().text_size(px(12.)).text_color(color(Role::Muted)).child("Services only appear if already enabled. Layout never enables a private service."))
-                .child(div().id("available-applets").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().gap_1()
-                    .children(Applet::ALL.into_iter().filter(|a|!selected.contains(a)).enumerate().map(|(i,a)|{
-                        div().id(("available",i)).child(action_button("add",format!("+ {}",a.label()),ButtonVariant::Secondary,ActionAvailability::Ready,cx.listener(move |v,_,_,cx|{v.draft.add(a);cx.notify()})))
-                    }))))
+        row()
+            .items_stretch()
+            .flex_1()
+            .min_h(px(0.))
+            .gap_3()
+            .child(
+                card()
+                    .flex_1()
+                    .p_2()
+                    .gap_2()
+                    .flex()
+                    .flex_col()
+                    .child("Visible items · in order")
+                    .child(
+                        div()
+                            .id("visible-applets")
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .children(selected.iter().copied().enumerate().map(|(index, a)| {
+                                row()
+                                    .id(("applet", index))
+                                    .child(div().flex_1().child(a.label()))
+                                    .child(
+                                        action_button(
+                                            "up",
+                                            "↑",
+                                            ButtonVariant::Ghost,
+                                            Self::ready(index > 0),
+                                            cx.listener(move |v, _, _, cx| {
+                                                v.draft.move_applet(a, false);
+                                                cx.notify()
+                                            }),
+                                        )
+                                        .aria_label(format!("Move {} earlier", a.label())),
+                                    )
+                                    .child(
+                                        action_button(
+                                            "down",
+                                            "↓",
+                                            ButtonVariant::Ghost,
+                                            Self::ready(index + 1 < selected.len()),
+                                            cx.listener(move |v, _, _, cx| {
+                                                v.draft.move_applet(a, true);
+                                                cx.notify()
+                                            }),
+                                        )
+                                        .aria_label(format!("Move {} later", a.label())),
+                                    )
+                                    .child(
+                                        action_button(
+                                            "remove",
+                                            "Remove",
+                                            ButtonVariant::Secondary,
+                                            ActionAvailability::Ready,
+                                            cx.listener(move |v, _, _, cx| {
+                                                v.draft.remove(a);
+                                                cx.notify()
+                                            }),
+                                        )
+                                        .aria_label(format!("Remove {}", a.label())),
+                                    )
+                            })),
+                    ),
+            )
+            .child(
+                card()
+                    .w(px(185.))
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child("Available items")
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(color(Role::Muted))
+                            .child("Items show only when they have something useful to display."),
+                    )
+                    .child(
+                        div()
+                            .id("available-applets")
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .children(
+                                Applet::ALL
+                                    .into_iter()
+                                    .filter(|a| !selected.contains(a))
+                                    .enumerate()
+                                    .map(|(i, a)| {
+                                        div().id(("available", i)).child(action_button(
+                                            "add",
+                                            format!("+ {}", a.label()),
+                                            ButtonVariant::Secondary,
+                                            ActionAvailability::Ready,
+                                            cx.listener(move |v, _, _, cx| {
+                                                v.draft.add(a);
+                                                cx.notify()
+                                            }),
+                                        ))
+                                    }),
+                            ),
+                    ),
+            )
     }
     fn pins(&self, cx: &mut Context<Self>) -> gpui::Div {
         let query = self.search.read(cx).text().to_lowercase();
@@ -236,40 +355,17 @@ impl LayoutView {
 impl gpui::Render for LayoutView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dirty = self.saved != self.draft;
-        let content = keyboard_group(col())
+        keyboard_group(col())
             .size_full()
-            .p_3()
             .gap_2()
             .bg(bd_gui::canvas_bg())
             .text_color(color(Role::Body))
             .id("layout-editor")
-            .role(gpui::Role::Dialog)
-            .aria_label("Panel layout")
-            .track_focus(&self.focus)
-            .on_key_down(|e, w, cx| {
-                if e.keystroke.key == "escape" && !e.is_held && !w.default_prevented() {
-                    w.prevent_default();
-                    cx.stop_propagation();
-                    w.remove_window()
-                }
-            })
-            .child(
-                row()
-                    .justify_between()
-                    .child(div().text_size(px(22.)).child("Panel layout"))
-                    .child(action_button(
-                        "close-layout",
-                        "Close · Esc",
-                        ButtonVariant::Secondary,
-                        ActionAvailability::Ready,
-                        |_, w, _| w.remove_window(),
-                    )),
-            )
             .child(
                 div()
                     .text_color(color(Role::Muted))
                     .text_size(px(12.))
-                    .child("Edit a draft. Nothing changes until Save layout."),
+                    .child("Choose what appears on your taskbar. Changes apply when saved."),
             )
             .child(
                 row()
@@ -342,12 +438,33 @@ impl gpui::Render for LayoutView {
                     )),
             )
             .child(
+                row()
+                    .gap_2()
+                    .child("Workspaces")
+                    .children((1..=4).map(|count| {
+                        div().id(("workspace-count", count)).child(action_button(
+                            "count",
+                            count.to_string(),
+                            if self.draft.workspaces == count {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Secondary
+                            },
+                            ActionAvailability::Ready,
+                            cx.listener(move |v, _, _, cx| {
+                                v.draft.workspaces = count;
+                                cx.notify();
+                            }),
+                        ))
+                    })),
+            )
+            .child(
                 row().children([Page::Applets, Page::Pins].into_iter().enumerate().map(
                     |(index, page)| {
                         div().id(("layout-page", index)).child(action_button(
                             "page",
                             if page == Page::Applets {
-                                "Applets"
+                                "Taskbar items"
                             } else {
                                 "Pinned apps"
                             },
@@ -411,12 +528,11 @@ impl gpui::Render for LayoutView {
                     ))
                     .child(action_button(
                         "save",
-                        "Save layout",
+                        "Save taskbar",
                         ButtonVariant::Primary,
-                        Self::ready(dirty || !self.notice.is_empty()),
+                        Self::ready(!self.fixture && dirty),
                         cx.listener(|v, _, _, cx| v.save(cx)),
                     )),
-            );
-        super::popover::reveal(content, Some(self.bottom), false)
+            )
     }
 }

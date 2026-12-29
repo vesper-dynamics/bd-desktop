@@ -56,7 +56,13 @@ impl Store {
         Loaded {
             layout: {
                 let mut layout = state.unwrap_or(fallback);
-                layout.remove(super::Applet::Quit);
+                for legacy in [
+                    super::Applet::Quit,
+                    super::Applet::Overview,
+                    super::Applet::Theme,
+                ] {
+                    layout.remove(legacy);
+                }
                 layout
             },
             review,
@@ -207,8 +213,14 @@ mod tests {
         let store = Store::at(&path);
         let defaults = Layout::defaults(true, true);
         let mut legacy = defaults.clone();
-        legacy.applets.push(super::super::Applet::Quit);
-        let bytes = serde_json::to_vec(&legacy).unwrap();
+        legacy.applets.extend([
+            super::super::Applet::Quit,
+            super::super::Applet::Overview,
+            super::super::Applet::Theme,
+        ]);
+        let mut legacy_value = serde_json::to_value(&legacy).unwrap();
+        legacy_value.as_object_mut().unwrap().remove("workspaces");
+        let bytes = serde_json::to_vec(&legacy_value).unwrap();
         fs::write(&path, &bytes).unwrap();
         let loaded = store.load(defaults.clone());
         assert_eq!(loaded.layout, defaults);

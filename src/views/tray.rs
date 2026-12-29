@@ -43,13 +43,16 @@ pub(super) fn strip(handle: &Handle, cx: &mut Context<super::panel::Panel>) -> D
                 }),
         );
     }
+    if snapshot.entries.len() <= 3 {
+        return strip;
+    }
     let service = handle.clone();
     strip.child(action_button(
         "tray",
         if snapshot.status.is_empty() {
-            format!("Tray ({})", snapshot.entries.len())
+            format!("+{}", snapshot.entries.len() - 3)
         } else {
-            "Tray".into()
+            "More".into()
         },
         ButtonVariant::Ghost,
         ActionAvailability::Ready,

@@ -52,7 +52,7 @@ offset=(values["x"],values["y"]+values["height"]-state["output_height"])
 def click(x,y):key("click",x+offset[0],y+offset[1])
 # The two differently sized fixture titles must share one trailing action
 # column when actually rendered by the nested launcher.
-click(60,22)
+click(39,22)
 wait(lambda:snapshot()["mapped_layers"]==2,"real launcher mapped")
 shot("launcher-column")
 area=state["work_area"]
@@ -81,66 +81,60 @@ assert not snapshot()["windows"],"opening launcher unexpectedly launched an app"
 click(launcher_x+494,launcher_y+31)
 wait(lambda:snapshot()["mapped_layers"]==1,"launcher closed")
 # A secondary control toggles its own anchored menu, without a window launch.
-clock_x=state["output_width"]-122
+clock_x=state["output_width"]-40
 click(clock_x,22)
 wait(lambda:snapshot()["mapped_layers"]==2,"calendar opened")
 shot("top-calendar")
 click(clock_x,22)
 wait(lambda:snapshot()["mapped_layers"]==1,"calendar toggled closed")
-# The fixed Layout button sits at the trailing right edge.
-click(state["output_width"]-40,22)
-wait(lambda:snapshot()["mapped_layers"]==2,"real layout editor mapped")
-shot("layout-editor")
-# The larger layout editor is attached to the trailing panel control.
-old_layout_x=area["x"]+(area["width"]-820)//2
-old_layout_y=area["y"]+(area["height"]-610)//2
-layout_x=state["output_width"]-820-8
-layout_y=area["y"]+4
-def layout_click(x,y):
-    click(x-old_layout_x+layout_x,y-old_layout_y+layout_y)
-# First six keyboard-focusable controls: Close, Top, Bottom, Panel, Dock, Reserve.
-for _ in range(3):key("tab")
-key("enter") # Bottom draft
-for _ in range(2):key("tab")
-key("enter") # Dock draft
-key("tab");key("enter") # non-reserving draft
-assert not layout.exists(),"draft unexpectedly wrote layout"
-# Move pin applet ahead of task strip; remove and add back tray.
-for y in (436,402,368):layout_click(649,y)
-layout_click(757,572)
-shot("layout-applet-reordered")
-layout_click(904,392)
-layout_click(371,253)
-shot("pin-page")
-layout_click(1005,374)
-layout_click(1005,374)
-shot("pins-added")
-layout_click(477,368)
-shot("pins-reordered")
-# Save by direct deliberate click in the editor footer; screenshot is synthetic.
-layout_click(990,700)
-wait(lambda:layout.exists(),"explicit save wrote layout")
-saved=json.loads(layout.read_text())
-assert saved["edge"]=="bottom" and saved["presentation"]=="dock" and not saved["reserve"]
-assert saved["applets"][0]=="pins" and saved["applets"][-1]=="tray"
-assert saved["pins"]==["org.fixture.Pinned.desktop","org.fixture.Other.desktop"],saved
-wait(lambda:snapshot()["mapped_panels"]==1 and snapshot()["panel_rects"][0]["y"]>0,"live replacement panel at bottom")
-shot("dock-saved")
-assert snapshot()["work_height"]==snapshot()["output_height"]
-layout_y=4 # reservation has moved from top to bottom
-click(layout_x+760,layout_y+30)
-wait(lambda:snapshot()["mapped_layers"]==1,"layout editor closed")
+# Settings owns all taskbar layout controls. Open the actual Settings page.
+settings_app=subprocess.Popen([os.environ["SETTINGS"],"--page","taskbar"],env=nested)
+try:
+    win=wait(lambda:next((w for w in snapshot()["windows"] if w.get("committed_geometry")),None),"Settings mapped")
+    shot("taskbar-settings")
+    assert not layout.exists()
+    g=win["committed_geometry"]
+    def settings_click(x,y):
+        click(g["x"]+x,g["y"]+y-44)
+    settings_click(576,216) # Dock
+    settings_click(678,216) # Stop reserving the entire edge
+    settings_click(406,254) # Three workspaces
+    settings_click(862,407) # Pins before Apps
+    settings_click(378,292) # Pinned apps
+    shot("pin-page")
+    assert not layout.exists(),"draft unexpectedly wrote layout"
+    # First app is the alphabetically ordered Other fixture. Each pinned row
+    # disappears from the available list; Pinned synthetic then occupies it.
+    settings_click(1172,412)
+    settings_click(1172,412)
+    shot("pins-added")
+    settings_click(551,411) # Move Pinned synthetic before Other fixture
+    shot("pins-reordered")
+    settings_click(1164,737)
+    wait(lambda:layout.exists(),"explicit Settings save wrote layout")
+    saved=json.loads(layout.read_text())
+    print("SAVED",saved,flush=True)
+    assert saved["edge"]=="bottom" and saved["presentation"]=="dock" and not saved["reserve"]
+    assert saved["workspaces"]==3 and saved["applets"][0]=="pins"
+    assert saved["pins"]==["org.fixture.Pinned.desktop","org.fixture.Other.desktop"],saved
+    wait(lambda:snapshot()["mapped_panels"]==1 and snapshot()["panel_rects"][0]["y"]>0,"live replacement panel at bottom")
+    shot("dock-saved")
+    assert snapshot()["work_height"]==snapshot()["output_height"]
+finally:
+    settings_app.terminate()
+    settings_app.wait(timeout=5)
+wait(lambda:not snapshot()["windows"],"Settings closed")
 shot("dock-pins")
 rect=snapshot()["panel_rects"][0]
 # Real bottom dock origin includes its centering offset. Open and close the
 # Applications menu directly, then check the trailing calendar control.
-app_x=rect["x"]+228
+app_x=rect["x"]+207
 click(app_x,rect["y"]+22)
 wait(lambda:snapshot()["mapped_layers"]==2,"bottom dock launcher opened")
 shot("bottom-launcher")
 click(app_x,rect["y"]+22)
 wait(lambda:snapshot()["mapped_layers"]==1,"bottom dock launcher toggled closed")
-clock_x=rect["x"]+rect["width"]-120
+clock_x=rect["x"]+rect["width"]-40
 click(clock_x,rect["y"]+22)
 wait(lambda:snapshot()["mapped_layers"]==2,"bottom dock calendar opened")
 shot("bottom-calendar")
@@ -196,4 +190,4 @@ click(817-(state["output_width"]-540)//2+pin_x,555-(state["output_height"]-460)/
 wait(lambda:len(snapshot()["windows"])==1,"explicit Launch selected mapped synthetic pinned app")
 shot("pinned-app-launched")
 assert json.loads(layout.read_text())==saved
-print("PASS actual draft edits, applet add/remove/reorder, pin add/reorder, explicit Save and live bottom dock replacement, pin review and distinct launch")
+print("PASS actual Settings draft edits, workspace count, pin add/reorder, explicit Save and live bottom dock replacement, pin review and distinct launch")

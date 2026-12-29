@@ -9,7 +9,7 @@ description = "Baby Dragon desktop shell on the shared GPUI foundation"
 [dependencies]
 bd-theme = { version = "=0.5.0-dev", path = "../bd-theme", features = ["settings"] }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
-libc = "=0.2.191"
+libc = "=0.2.192"
 smallvec = "1"
 bd-gui = { version = "=0.5.0-dev", path = "../bd-gui" }
 bd-search = { version = "=0.5.0-dev", path = "../bd-search" }

@@ -18,9 +18,6 @@ pub(super) struct Panel {
     defaults: Layout,
     layout_store: Option<Store>,
     layout_review: Review,
-    layout_notice: String,
-    layout_editor: Option<WindowHandle<super::layout_editor::LayoutView>>,
-    layout_opening: bool,
     panel_window: Option<WindowHandle<Panel>>,
     surface_layout: (Placement, Presentation),
     replacing: bool,
@@ -30,7 +27,6 @@ pub(super) struct Panel {
     pin_icons: std::collections::BTreeMap<String, std::path::PathBuf>,
     launcher: Option<WindowHandle<LauncherView>>,
     opening: bool,
-    status: String,
     tasks: Option<crate::live_tasks::LiveTasks>,
     single_enter: bool,
     control: Option<crate::shell_control::ShellControl>,
@@ -42,9 +38,34 @@ pub(super) struct Panel {
     pub(super) status_surface: super::status::StatusSurface,
     tray: Option<crate::services::tray::Handle>,
     pub(super) tray_surface: super::tray::TraySurface,
-    pub(super) theme_surface: super::theme_picker::ThemeSurface,
     pub(super) osd: super::osd::Surface,
     pub(super) overview: super::overview::Surface,
+}
+fn visible_workspaces(count: usize, state: &crate::shell_control::ControlSnapshot) -> Vec<usize> {
+    let mut slots: Vec<_> = (0..count.clamp(1, 4)).collect();
+    slots.extend(
+        std::iter::once(state.workspace)
+            .chain(state.windows.iter().map(|w| w.workspace))
+            .filter(|i| *i < 4),
+    );
+    slots.sort_unstable();
+    slots.dedup();
+    if slots.len() == 1 {
+        slots.clear();
+    }
+    slots
+}
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+    #[test]
+    fn show_only_enabled_or_in_use_slots() {
+        let mut state = crate::shell_control::ControlSnapshot::default();
+        assert!(visible_workspaces(1, &state).is_empty());
+        assert_eq!(visible_workspaces(3, &state), vec![0, 1, 2]);
+        state.workspace = 3;
+        assert_eq!(visible_workspaces(1, &state), vec![0, 3]);
+    }
 }
 impl Panel {
     pub(super) fn menu_origin(
@@ -124,89 +145,34 @@ impl Panel {
                 panel.opening = false;
                 match result {
                     Ok(handle) => panel.launcher = Some(handle),
-                    Err(e) => panel.status = format!("Pin review unavailable: {e}"),
+                    Err(e) => eprintln!("Pin review unavailable: {e}"),
                 }
                 cx.notify();
             });
         })
         .detach();
     }
-    fn open_layout(&mut self, origin: Origin, cx: &mut Context<Self>) {
-        let Some(store) = &self.layout_store else {
-            return;
-        };
-        if self.layout_opening {
-            return;
-        }
-        if let Some(existing) = self.layout_editor.take()
-            && existing.update(cx, |_, w, _| w.activate_window()).is_ok()
-        {
-            self.layout_editor = Some(existing);
-            return;
-        }
-        let loaded = store.load(self.defaults.clone());
-        let (layout, notice) = if loaded.review != self.layout_review {
-            self.layout_review = loaded.review;
-            (
-                loaded.layout,
-                if loaded.notice.is_empty() {
-                    "Saved layout changed; review before applying.".into()
-                } else {
-                    loaded.notice
-                },
-            )
-        } else {
-            (self.layout.clone(), self.layout_notice.clone())
-        };
-        let defaults = self.defaults.clone();
-        let catalog = self.catalog.clone();
-        let panel = cx.entity().downgrade();
-        let mut options = origin.options("org.babydragon.layout", 820., 610.);
-        if let gpui::WindowKind::LayerShell(layer) = &mut options.kind {
-            layer.keyboard_interactivity = gpui::layer_shell::KeyboardInteractivity::Exclusive;
-        }
-        self.layout_opening = true;
-        let opening = cx.open_window(options, move |w, cx| {
-            cx.new(|cx| {
-                super::layout_editor::LayoutView::new(
-                    panel, layout, defaults, catalog, notice, w, cx,
-                )
-                .with_panel_origin(origin.bottom)
-            })
-        });
-        cx.spawn(async move |weak, cx| {
-            let result = opening.await;
-            let _ = weak.update(cx, |panel, cx| {
-                panel.layout_opening = false;
-                if let Ok(handle) = result {
-                    panel.layout_editor = Some(handle)
-                } else {
-                    panel.status = "Layout editor unavailable".into()
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-    pub(super) fn save_layout(
-        &mut self,
-        draft: Layout,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    fn refresh_layout(&mut self, cx: &mut Context<Self>) {
         if self.replacing {
-            return Err("Panel is moving; try again".into());
+            return;
         }
-        let store = self
-            .layout_store
-            .as_ref()
-            .ok_or("Private layout store unavailable")?;
+        let Some(store) = self.layout_store.as_ref() else {
+            return;
+        };
+        let loaded = store.load(self.defaults.clone());
+        if loaded.review == self.layout_review {
+            return;
+        }
+        self.layout_review = loaded.review;
+        if !loaded.notice.is_empty() {
+            return;
+        }
+        let _ = self.apply_layout(loaded.layout, cx);
+    }
+    fn apply_layout(&mut self, draft: Layout, cx: &mut Context<Self>) -> Result<(), String> {
         let options = panel_options(&draft, false, cx).ok_or("Invalid panel geometry")?;
         let reanchor =
             (draft.edge, draft.presentation) != self.surface_layout || self.panel_window.is_none();
-        self.layout_review = store
-            .save(&self.layout_review, &draft)
-            .map_err(|e| e.to_string())?;
-        self.layout_notice.clear();
         self.layout = draft;
         self.refresh_pin_icons();
         if !reanchor {
@@ -250,10 +216,7 @@ impl Panel {
                             .set_edge(panel.layout.edge.bottom(), cx);
                         panel.osd.set_edge(panel.layout.edge.bottom(), cx);
                     }
-                    Err(_) => {
-                        panel.layout_notice =
-                            "Saved, but moving panel failed. Restart the shell to apply.".into()
-                    }
+                    Err(error) => eprintln!("Could not move saved taskbar: {error}"),
                 }
                 cx.notify();
             });
@@ -290,7 +253,7 @@ impl Panel {
                 panel.opening = false;
                 match result {
                     Ok(handle) => panel.launcher = Some(handle),
-                    Err(e) => panel.status = format!("Launcher unavailable: {e}"),
+                    Err(e) => eprintln!("Launcher unavailable: {e}"),
                 };
                 cx.notify();
             });
@@ -309,24 +272,18 @@ impl Panel {
     fn task_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::shell_control::Action;
         let Some(tasks) = &self.tasks else {
-            return div()
-                .flex_1()
-                .overflow_hidden()
-                .child(if self.status.is_empty() {
-                    "Baby Dragon".into()
-                } else {
-                    self.status.clone()
-                });
+            return div().flex_1().overflow_hidden();
         };
         let snapshot = tasks.snapshot();
         if !snapshot.status.is_empty() {
-            return div().flex_1().overflow_hidden().child(snapshot.status);
+            return div().flex_1().overflow_hidden();
         }
         let control = self.control.as_ref().map(|client| client.snapshot());
         let available = control.as_ref().filter(|state| state.ok);
         let mut strip = row().flex_1().overflow_hidden().gap_1();
         if let Some(state) = available {
-            for index in 0..4 {
+            let visible = visible_workspaces(self.layout.workspaces, state);
+            for index in visible {
                 strip = strip.child(div().id(("workspace", index)).child(action_button(
                     "switch",
                     format!("{}", index + 1),
@@ -340,7 +297,7 @@ impl Panel {
                         if let Some(control) = &panel.control
                             && !control.send(Action::Workspace { index })
                         {
-                            panel.status = "Control busy".into();
+                            eprintln!("Control busy");
                         }
                         cx.notify();
                     }),
@@ -387,7 +344,7 @@ impl Panel {
                             Action::Activate { id: id.clone() }
                         })
                     {
-                        panel.status = "Control busy".into();
+                        eprintln!("Control busy");
                     }
                     cx.notify();
                 }),
@@ -399,12 +356,6 @@ impl Panel {
         if snapshot.limited {
             strip = strip.child("…");
         }
-        if let Some(error) = control.and_then(|state| state.error) {
-            strip = strip.child(error);
-        }
-        if !self.status.is_empty() {
-            strip = strip.child(self.status.clone());
-        }
         div().flex_1().overflow_hidden().child(strip)
     }
 }
@@ -414,7 +365,7 @@ impl Panel {
         Some(match applet {
             Applet::Applications => action_button(
                 "launcher",
-                "Applications",
+                "Apps",
                 ButtonVariant::Primary,
                 if self.opening {
                     ActionAvailability::Busy
@@ -424,21 +375,6 @@ impl Panel {
                 cx.listener(|panel, e, w, cx| {
                     let origin = panel.menu_origin(e, w, cx);
                     panel.open_launcher(origin, cx)
-                }),
-            )
-            .into_any_element(),
-            Applet::Overview if self.control.is_some() => action_button(
-                "workspace-overview",
-                "Workspaces",
-                ButtonVariant::Secondary,
-                if self.control.as_ref().is_some_and(|c| c.snapshot().ok) {
-                    ActionAvailability::Ready
-                } else {
-                    ActionAvailability::Disabled
-                },
-                cx.listener(|panel, e, w, cx| {
-                    let origin = panel.menu_origin(e, w, cx);
-                    panel.toggle_overview(Some(origin), cx)
                 }),
             )
             .into_any_element(),
@@ -491,66 +427,87 @@ impl Panel {
                         })
                 }))
                 .into_any_element(),
-            Applet::Media => super::media::strip(self.media.as_ref()?).into_any_element(),
+            Applet::Media => {
+                let service = self.media.as_ref()?;
+                service.snapshot().player.as_ref()?;
+                super::media::strip(service).into_any_element()
+            }
             Applet::Notifications => {
                 let service = self.notifications.clone()?;
                 let snapshot = service.snapshot();
-                action_button(
-                    "notifications",
-                    if snapshot.status.is_empty() {
-                        format!("Notifications ({})", snapshot.active.len())
-                    } else {
-                        snapshot.status
-                    },
-                    ButtonVariant::Secondary,
-                    ActionAvailability::Ready,
-                    cx.listener(move |p, e, w, cx| {
-                        let origin = p.menu_origin(e, w, cx);
-                        p.notification_surfaces.open_history(&service, origin, cx)
-                    }),
-                )
-                .into_any_element()
+                row()
+                    .gap_1()
+                    .child(
+                        bd_gui::icon_button(
+                            "notifications",
+                            bd_gui::Icon::Bell,
+                            "Notifications",
+                            !snapshot.active.is_empty(),
+                        )
+                        .on_click(cx.listener(move |p, e, w, cx| {
+                            let origin = p.menu_origin(e, w, cx);
+                            p.notification_surfaces.open_history(&service, origin, cx)
+                        })),
+                    )
+                    .when(!snapshot.active.is_empty(), |d| {
+                        d.child(snapshot.active.len().to_string())
+                    })
+                    .into_any_element()
             }
             Applet::Status => {
                 let service = self.services.clone()?;
                 let snapshot = service.snapshot();
-                let label = format!(
-                    "{} · {}",
-                    snapshot.network.unwrap_or("Status"),
-                    snapshot.audio.map_or("Audio".to_owned(), |a| if a.muted {
-                        "Muted".into()
-                    } else {
-                        format!("{}%", a.volume)
-                    })
-                );
-                action_button(
-                    "system-status",
-                    label,
-                    ButtonVariant::Ghost,
-                    ActionAvailability::Ready,
-                    cx.listener(move |p, e, w, cx| {
+                if snapshot.audio.is_none()
+                    && snapshot.network.is_none()
+                    && snapshot.battery.is_none()
+                {
+                    return None;
+                }
+                let network_problem = snapshot
+                    .network
+                    .is_some_and(|n| n != "Internet connected" && n != "Connected");
+                let muted = snapshot.audio.is_some_and(|a| a.muted);
+                let mut status = row().gap_1().child(
+                    bd_gui::icon_button(
+                        "system-status",
+                        if muted {
+                            bd_gui::Icon::SpeakerMuted
+                        } else if snapshot.audio.is_some() {
+                            bd_gui::Icon::Speaker
+                        } else {
+                            bd_gui::Icon::Network
+                        },
+                        "Sound, network & power",
+                        network_problem,
+                    )
+                    .on_click(cx.listener(move |p, e, w, cx| {
                         let origin = p.menu_origin(e, w, cx);
                         p.status_surface.open(&service, origin, cx)
-                    }),
-                )
-                .into_any_element()
+                    })),
+                );
+                if network_problem && snapshot.audio.is_some() {
+                    let network = snapshot.network.unwrap_or("Network unavailable");
+                    let service = self.services.clone()?;
+                    status = status.child(
+                        bd_gui::icon_button("network-status", bd_gui::Icon::Network, network, true)
+                            .on_click(cx.listener(move |p, e, w, cx| {
+                                let origin = p.menu_origin(e, w, cx);
+                                p.status_surface.open(&service, origin, cx)
+                            })),
+                    );
+                }
+                if let Some(battery) = snapshot.battery {
+                    status = status.child(format!("{battery}%"));
+                }
+                status.into_any_element()
             }
-            Applet::Tray => super::tray::strip(self.tray.as_ref()?, cx).into_any_element(),
-            Applet::Theme => action_button(
-                "shared-theme",
-                if bd_gui::theme_sync_error(cx).is_some() {
-                    "Theme settings!"
-                } else {
-                    bd_gui::active_theme().label()
-                },
-                ButtonVariant::Ghost,
-                ActionAvailability::Ready,
-                cx.listener(|p, e, w, cx| {
-                    let origin = p.menu_origin(e, w, cx);
-                    p.theme_surface.open(origin, cx)
-                }),
-            )
-            .into_any_element(),
+            Applet::Tray => {
+                let tray = self.tray.as_ref()?;
+                if tray.snapshot().entries.is_empty() {
+                    return None;
+                }
+                super::tray::strip(tray, cx).into_any_element()
+            }
             Applet::Clock => action_button(
                 "clock",
                 crate::services::calendar::clock(),
@@ -595,22 +552,6 @@ impl gpui::Render for Panel {
                     .overflow_x_scroll()
                     .child(applets),
             )
-            .when(self.layout_store.is_some(), |d| {
-                d.child(action_button(
-                    "configure-layout",
-                    "Layout",
-                    ButtonVariant::Secondary,
-                    if self.replacing {
-                        ActionAvailability::Busy
-                    } else {
-                        ActionAvailability::Ready
-                    },
-                    cx.listener(|panel, e, w, cx| {
-                        let origin = panel.menu_origin(e, w, cx);
-                        panel.open_layout(origin, cx)
-                    }),
-                ))
-            })
     }
 }
 
@@ -791,10 +732,10 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
     let loaded = layout_store
         .as_ref()
         .map(|store| store.load(defaults.clone()));
-    let (mut layout, layout_review, layout_notice) = loaded.map_or(
-        (defaults.clone(), Review::Unreadable, String::new()),
-        |loaded| (loaded.layout, loaded.review, loaded.notice),
-    );
+    let (mut layout, layout_review) = loaded
+        .map_or((defaults.clone(), Review::Unreadable), |loaded| {
+            (loaded.layout, loaded.review)
+        });
     if let Some(bottom) = edge_override {
         layout.edge = if bottom {
             Placement::Bottom
@@ -810,13 +751,16 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
     let opening = cx.open_window(options, move |window, cx| {
         let panel_window = window.window_handle().downcast::<Panel>();
         cx.new(|cx| {
-            let (tasks, status) = if live_tasks {
+            let tasks = if live_tasks {
                 match crate::live_tasks::LiveTasks::connect() {
-                    Ok(tasks) => (Some(tasks), String::new()),
-                    Err(error) => (None, error),
+                    Ok(tasks) => Some(tasks),
+                    Err(error) => {
+                        eprintln!("Open apps unavailable: {error}");
+                        None
+                    }
                 }
             } else {
-                (None, String::new())
+                None
             };
             let notifications = if notifications {
                 crate::notifications::Handle::start().ok()
@@ -880,7 +824,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                                 cx,
                             );
                             panel.tray_surface.refresh(cx);
-                            panel.theme_surface.refresh(cx);
+                            panel.refresh_layout(cx);
                             panel.refresh_pin_icons();
                             cx.notify();
                         })
@@ -907,9 +851,6 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 defaults,
                 layout_store,
                 layout_review,
-                layout_notice,
-                layout_editor: None,
-                layout_opening: false,
                 panel_window,
                 replacing: false,
                 pin_theme: String::new(),
@@ -918,7 +859,6 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 pin_icons: Default::default(),
                 launcher: None,
                 opening: false,
-                status,
                 tasks,
                 single_enter,
                 notifications,
@@ -929,7 +869,6 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 status_surface: Default::default(),
                 tray,
                 tray_surface: Default::default(),
-                theme_surface: Default::default(),
                 osd: super::osd::Surface::new(bottom),
                 overview: Default::default(),
                 control,
