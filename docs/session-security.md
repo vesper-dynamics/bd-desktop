@@ -38,7 +38,14 @@ Requirements before enabling even an experimental real auto-unlock:
   arguments, environment, logs or persisted settings. Verify screen locking,
   trusted seat handoff and recovery independently.
 
+The parent repository's `scripts/keyring-smoke` now verifies a real
+GNOME Keyring daemon in a disposable user/mount/network/PID namespace
+with the ordinary mapped UID, all capabilities dropped and no-new-privileges.
+It uses a synthetic login token, checks encrypted backing bytes for the
+absence of the fixture value, then restarts the daemon and verifies
+unlock/retrieve/clear. This is provider-level evidence only.
+
 No real PAM configuration is supplied here. No fixture response, screenshot,
 presence of a Secret Service name or successful mock IPC exchange proves
-authentication or keyring unlock. Keep the current host login manager and
+real account authentication, PAM session integration or production auto-unlock. Keep the current host login manager and
 existing encrypted keyrings untouched.
