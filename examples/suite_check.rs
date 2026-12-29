@@ -7,11 +7,12 @@ use bd_desktop::{
 };
 use std::{path::PathBuf, thread, time::Duration};
 
-const APPS: [(&str, &str); 11] = [
+const APPS: [(&str, &str); 12] = [
     ("org.babydragon.launcher.window.desktop", "bd-desktop"),
     ("org.babydragon.weft.desktop", "weft"),
     ("org.babydragon.synweft.desktop", "synweft"),
     ("org.babydragon.player.desktop", "bd-player"),
+    ("org.babydragon.video.desktop", "bd-video"),
     ("org.babydragon.mp3diags.desktop", "bd-mp3diags"),
     ("org.babydragon.files.desktop", "bd-files"),
     ("org.babydragon.monitor.desktop", "bd-monitor"),
@@ -60,7 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(model.pending.is_some());
     model.search("Baby Dragon Files");
     assert!(model.take_launch().is_none());
-    println!("PASS eleven staged entries, exact launch destinations, search and cancellation");
+    println!("PASS twelve staged entries, exact launch destinations, search and cancellation");
     if !launch {
         return Ok(());
     }
