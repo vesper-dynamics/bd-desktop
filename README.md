@@ -1,12 +1,26 @@
 # bd-desktop
 
-<img align="right" src="assets/repo-mark.svg" width="96" height="96" alt="Baby Dragon desktop panel mark">
+<img align="right" src="assets/icons/hicolor/128x128/apps/org.babydragon.launcher.window.png" width="96" height="96" alt="Baby Dragon launcher app icon">
 
-**A native Rust desktop shell with a keyboard-first launcher and cooperating Wayland panel.**
+**A native Rust desktop shell for Baby Dragon, with a keyboard-first launcher, workspace overview and configurable Wayland panel or dock.**
 
-Baby Dragon provides a top or bottom startbar, workspace and live task controls, optional wallpaper, ranked XDG application discovery, shared theme selection, private notifications, system tray, status and Now Playing. Search never launches an application; a separate preview/Launch is the default, with deliberate single-Enter mode optional.
+The shell brings together live workspace controls, pinned applications, shared appearance, a reviewed application launcher, wallpaper, and opt-in private-session notifications, tray, media and status controls.
 
-[Try the shell](#try-it) · [Search syntax](#launcher-search) · [Now Playing](#now-playing) · [Architecture](docs/architecture.md) · [Verification](HANDOFF.md)
+[Baby Dragon](https://github.com/vesper-dynamics/baby-dragon) · [Try the shell](#try-it) · [Panel and dock](#configurable-panel-and-dock) · [Workspace overview](#live-workspace-overview) · [Architecture](docs/architecture.md)
+
+**Development snapshot.** Run the cooperating shell safely inside an existing desktop; the native compositor path remains experimental. This is not a production login or authentication environment.
+
+![Actual Baby Dragon nested desktop with the Vesper Dusk wallpaper, dock, selected staged application entries and their icons](assets/screenshots/desktop.png)
+
+*Actual 1280 × 800 nested Wayland capture from a disposable virtual KWin session, using Vesper Dusk and staged Baby Dragon application entries. No host desktop, user files or mockup.*
+
+From sibling checkouts, launch the complete nested development session:
+
+```sh
+../baby-dragon/scripts/nested-desktop shared saved
+```
+
+The launcher follows shared appearance and saved panel placement, with a private Wayland window and session bus. No login-manager changes or installation. [Family project mark](assets/repo-mark.svg) · [Verification](HANDOFF.md)
 
 ## Try it
 
@@ -28,9 +42,9 @@ WAYLAND_DISPLAY=bd-dragon-1 cargo run --locked -- --panel --reserve --background
 
 Quit the shell with its own Quit shell button. No session files, login manager, wallpaper settings or existing compositor are changed or installed. The optional wallpaper is only a temporary Baby Dragon Wayland background surface and reads only the explicitly reviewed image selected in bd-settings.
 
-Catalog reads the XDG application roots and applies precedence, hidden flags and common Exec field codes from the [Desktop Entry specification](https://specifications.freedesktop.org/desktop-entry/latest-single/). The launcher uses literal argv without adding a shell. Unsupported entries are disabled. Local PNG/SVG icons use BD_ICON_THEME with inherited theme and hicolor/pixmaps fallback. Terminal entries remain disabled unless explicitly configured. Localized labels and D-Bus application activation are not complete; the private-session StatusNotifier tray, notifications and status adapters are available only when explicitly configured.
+Catalog reads the XDG application roots and applies precedence, hidden flags and common Exec field codes from the [Desktop Entry specification](https://specifications.freedesktop.org/desktop-entry/latest-single/). The launcher uses literal argv without adding a shell. Unsupported entries are disabled. Local PNG/SVG icons follow the shared appearance icon theme, with deliberate BD_ICON_THEME override and inherited theme/hicolor/pixmaps fallback. Terminal entries remain disabled unless explicitly configured. Localized labels and D-Bus application activation are not complete; the private-session StatusNotifier tray, notifications and status adapters are available only when explicitly configured.
 
-`./scripts/check` validates synthetic discovery, argument parsing, selection/approval, strict linting and a private headless render. No real installed application is launched by tests.
+`./scripts/check` validates synthetic discovery, argument parsing, selection/approval, strict linting and a private headless render. Private integration tests use staged applications and synthetic data, not personal files or the running desktop.
 
 See [the boundary](docs/architecture.md) and [verification](HANDOFF.md).
 
@@ -100,6 +114,10 @@ For the interactive panel, build this project and run the cooperating-shell exam
 
 ### Configurable panel and dock
 
+![Actual panel layout editor, with placement, dock style, reserve controls, and reorderable applets](assets/screenshots/panel-layout.png)
+
+*The live editor in the same disposable nested session; changes stay in a draft until explicit Save.*
+
 A cooperating Baby Dragon panel includes a fixed **Layout** button. Move
 applets earlier/later, remove or add named existing applets, and switch
 between a full-width panel and a centered dock at the top or bottom.
@@ -150,6 +168,10 @@ vertical edges and automatic hide are not covered.
 
 ### Live workspace overview
 
+![Actual workspace overview showing tiled Vesper Edit and terminal windows, Files and Notes on other workspaces](assets/screenshots/workspace-overview.png)
+
+*The overview reads real compositor layout metadata. The rectangles are geometry schematics, not captured window thumbnails.*
+
 In a cooperating Baby Dragon panel, choose **Workspaces** or press
 **Super+Shift+W** to open/close the workspace overview. It is a non-reserving
 overlay, not an application window. Escape closes it; Tab/Shift+Tab and
@@ -191,7 +213,7 @@ Use `--theme ocean` (or any name listed by `--help`) to select the shared palett
 From the integration checkout, run:
 
 ```sh
-../baby-dragon/scripts/nested-desktop vesper bottom
+../baby-dragon/scripts/nested-desktop shared saved
 ```
 
 This builds and opens the nested compositor with its own D-Bus session,
