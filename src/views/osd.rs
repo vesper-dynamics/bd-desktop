@@ -173,6 +173,15 @@ impl Surface {
             ..Default::default()
         }
     }
+    pub(super) fn set_edge(&mut self, bottom: bool, cx: &mut Context<Panel>) {
+        if self.bottom_panel == bottom {
+            return;
+        }
+        self.bottom_panel = bottom;
+        if let Some(handle) = self.window.take() {
+            let _ = handle.update(cx, |_, w, _| w.remove_window());
+        }
+    }
     fn show(&mut self, content: Content, now: Instant) {
         self.visible = Some(Displayed {
             content,
@@ -234,6 +243,7 @@ impl Surface {
             return;
         };
         self.opening = true;
+        let bottom = self.bottom_panel;
         let opening = cx.open_window(options, move |window, cx| {
             window.set_input_region(Some(&[]));
             cx.new(|_| Overlay { content })
@@ -244,11 +254,12 @@ impl Surface {
                 panel.osd.opening = false;
                 match result {
                     Ok(handle) => {
-                        if panel
-                            .osd
-                            .visible
-                            .as_ref()
-                            .is_some_and(|v| v.until > Instant::now())
+                        if panel.osd.bottom_panel == bottom
+                            && panel
+                                .osd
+                                .visible
+                                .as_ref()
+                                .is_some_and(|v| v.until > Instant::now())
                         {
                             panel.osd.window = Some(handle);
                         } else {

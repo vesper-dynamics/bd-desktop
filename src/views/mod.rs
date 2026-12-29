@@ -3,6 +3,7 @@ mod attention;
 mod calendar;
 pub use attention::{AttentionView, open_attention};
 mod launcher;
+mod layout_editor;
 mod media;
 mod notifications;
 mod panel;

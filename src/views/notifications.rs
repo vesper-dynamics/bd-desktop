@@ -179,6 +179,16 @@ impl Surfaces {
             ..Default::default()
         }
     }
+    pub(super) fn set_edge(&mut self, bottom: bool, cx: &mut Context<super::panel::Panel>) {
+        if self.bottom_panel == bottom {
+            return;
+        }
+        self.bottom_panel = bottom;
+        self.failed_revision = None;
+        if let Some(handle) = self.toast.take() {
+            let _ = handle.update(cx, |_, w, _| w.remove_window());
+        }
+    }
     pub(super) fn refresh(&mut self, service: &Handle, cx: &mut Context<super::panel::Panel>) {
         let revision = service.snapshot().active.last().map(|n| n.revision);
         let active = revision.is_some();
@@ -210,6 +220,7 @@ impl Surfaces {
                 return;
             };
             let service = service.clone();
+            let bottom = self.bottom_panel;
             self.opening_toast = true;
             let opening = cx.open_window(options, move |_, cx| cx.new(|_| Toast { service }));
             cx.spawn(async move |weak, cx| {
@@ -217,7 +228,12 @@ impl Surfaces {
                 let _ = weak.update(cx, |panel, cx| {
                     panel.notification_surfaces.opening_toast = false;
                     match result {
-                        Ok(handle) => panel.notification_surfaces.toast = Some(handle),
+                        Ok(handle) if panel.notification_surfaces.bottom_panel == bottom => {
+                            panel.notification_surfaces.toast = Some(handle)
+                        }
+                        Ok(handle) => {
+                            let _ = handle.update(cx, |_, w, _| w.remove_window());
+                        }
                         Err(_) => panel.notification_surfaces.failed_revision = revision,
                     }
                     cx.notify();

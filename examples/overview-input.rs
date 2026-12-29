@@ -34,15 +34,17 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
 }
 delegate_noop!(State:ignore OrgKdeKwinFakeInput);
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(std::env::var("BD_OVERVIEW_SMOKE").as_deref(), Ok("private"));
+    let layout_fixture = std::env::var("BD_LAYOUT_SMOKE").as_deref() == Ok("private");
+    assert!(layout_fixture || std::env::var("BD_OVERVIEW_SMOKE").as_deref() == Ok("private"));
     assert_eq!(std::env::var("WAYLAND_DISPLAY").as_deref(), Ok("bd-host"));
     assert!(std::env::var_os("WAYLAND_SOCKET").is_none() && std::env::var_os("DISPLAY").is_none());
     let runtime = std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR")?);
     assert!(
-        runtime
-            .to_string_lossy()
-            .starts_with("/tmp/bd-overview-smoke.")
-            && runtime.canonicalize()? == runtime
+        runtime.to_string_lossy().starts_with(if layout_fixture {
+            "/tmp/bd-panel-layout-smoke."
+        } else {
+            "/tmp/bd-overview-smoke."
+        }) && runtime.canonicalize()? == runtime
     );
     assert_eq!(runtime.metadata()?.permissions().mode() & 0o777, 0o700);
     assert!(
@@ -79,12 +81,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     q.roundtrip(&mut state)?;
     match command.as_str() {
-        "overview" | "tiling" | "escape" | "tab" | "enter" => {
+        "overview" | "tiling" | "escape" | "tab" | "backtab" | "enter" => {
             let keys: &[u32] = match command.as_str() {
                 "overview" => &[125, 42, 17],
                 "tiling" => &[125, 42, 20],
                 "escape" => &[1],
                 "tab" => &[15],
+                "backtab" => &[42, 15],
                 "enter" => &[28],
                 _ => unreachable!(),
             };
@@ -98,6 +101,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 q.roundtrip(&mut state)?;
                 std::thread::sleep(Duration::from_millis(35));
             }
+        }
+        "click" if layout_fixture => {
+            let x = std::env::args().nth(2).ok_or("x")?.parse::<f64>()?;
+            let y = std::env::args().nth(3).ok_or("y")?.parse::<f64>()?;
+            assert!((0.0..1440.).contains(&x) && (0.0..900.).contains(&y));
+            input.pointer_motion_absolute(x, y);
+            q.roundtrip(&mut state)?;
+            std::thread::sleep(Duration::from_millis(60));
+            input.button(272, 1);
+            q.roundtrip(&mut state)?;
+            std::thread::sleep(Duration::from_millis(35));
+            input.button(272, 0);
+            q.roundtrip(&mut state)?;
         }
         _ => return Err("Unknown fixture key".into()),
     }

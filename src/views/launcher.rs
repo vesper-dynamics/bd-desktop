@@ -18,6 +18,7 @@ pub struct LauncherView {
     allow_launch: bool,
     single_enter: bool,
     icons: std::collections::BTreeMap<String, std::path::PathBuf>,
+    icon_theme: String,
 }
 
 impl LauncherView {
@@ -56,16 +57,29 @@ impl LauncherView {
             cx.notify();
         })
         .detach();
-        let resolver = crate::catalog::IconResolver::current();
-        let icons = catalog
-            .applications
-            .iter()
-            .filter_map(|app| app.icon.as_ref())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .take(512)
-            .filter_map(|name| resolver.lookup(name).map(|path| (name.clone(), path)))
-            .collect();
+        let icon_theme = crate::catalog::IconResolver::selected_theme();
+        let icons = resolve_icons(&catalog, &icon_theme);
+        cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                if weak
+                    .update(cx, |view: &mut Self, cx| {
+                        let theme = crate::catalog::IconResolver::selected_theme();
+                        if theme != view.icon_theme {
+                            view.icons = resolve_icons(&view.state.catalog, &theme);
+                            view.icon_theme = theme;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
             state: Launcher::new(catalog),
             search,
@@ -74,7 +88,26 @@ impl LauncherView {
             allow_launch,
             single_enter,
             icons,
+            icon_theme,
         }
+    }
+    pub(super) fn new_pinned(
+        app: crate::catalog::Application,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::new_with_mode(
+            Catalog {
+                applications: vec![app],
+                skipped: 0,
+            },
+            true,
+            false,
+            window,
+            cx,
+        );
+        view.state.preview(0);
+        view
     }
     fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if window.default_prevented() || self.search.read(cx).is_composing() {
@@ -127,6 +160,22 @@ impl LauncherView {
             cx.notify();
         }
     }
+}
+
+fn resolve_icons(
+    catalog: &Catalog,
+    theme: &str,
+) -> std::collections::BTreeMap<String, std::path::PathBuf> {
+    let resolver = crate::catalog::IconResolver::for_theme(theme);
+    catalog
+        .applications
+        .iter()
+        .filter_map(|a| a.icon.as_ref())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .take(512)
+        .filter_map(|name| resolver.lookup(name).map(|path| (name.clone(), path)))
+        .collect()
 }
 
 impl gpui::Render for LauncherView {

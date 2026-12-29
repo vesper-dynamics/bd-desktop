@@ -98,6 +98,56 @@ The command preview includes the terminal, original argv and declared working di
 
 For the interactive panel, build this project and run the cooperating-shell example in [bd-compositor](https://github.com/vesper-dynamics/bd-compositor#cooperating-shell-with-live-task-controls). Ordinary nested applications never inherit the shell control capability from the launcher. No control request is produced by a snapshot, search, or passive observation. The integration map's optional nested smoke test verified both a real GPUI window and mapped panel plus the compositor controls in a separate virtual KWin session.
 
+### Configurable panel and dock
+
+A cooperating Baby Dragon panel includes a fixed **Layout** button. Move
+applets earlier/later, remove or add named existing applets, and switch
+between a full-width panel and a centered dock at the top or bottom.
+The independent **Reserve edge** control determines whether maximized
+applications avoid the 44 logical-pixel edge; a reserving dock intentionally
+reserves the whole edge. The dock has a bounded width and a scrollable applet
+strip; the Layout button always stays reachable. Reorder or remove applets
+to fit a smaller display.
+
+The **Pinned apps** tab searches installed, launchable Desktop Entry rows.
+Add up to eight distinct entries, reorder or remove them, and place the Pins
+applet anywhere. A pin uses the selected icon theme if an icon is available;
+a dock otherwise shows a short name. Clicking a pin opens the same exact
+argv launch review as the launcher, and a separate Launch action is required.
+No pin stores an executable command or automatically launches on startup.
+
+**Save layout** is the only editor action that persists and applies the draft.
+**Revert draft** discards unsaved edits, **Reset draft** stages defaults, and
+Close/Escape discards unapplied changes. Saving a different placement/style
+replaces only the panel layer, preserving the existing shell/service state.
+The persistent version-1 document is `$XDG_CONFIG_HOME/baby-dragon/panel.json`
+(or `$HOME/.config/baby-dragon/panel.json`). Reads never create files; Save
+uses a private regular cooperative lock, bounded validated JSON and atomic
+replacement. Stale, unreadable, oversized or symlinked files are refused.
+Malformed regular JSON falls back to defaults and can be replaced only by
+an explicit reviewed Save. This is cooperative same-user persistence,
+not an adversarial filesystem security boundary. No Plasma settings are
+read or changed. No layout enables services that weren't explicitly opted in.
+
+`--panel-default-edge top|bottom` and `--panel-default-reserve` choose startup
+fallbacks; valid saved layout wins. `--panel-edge top|bottom` and `--reserve`
+are explicit launch-only overrides. They do not write the file. The default
+layout retains the ordinary taskbar, overview and enabled service applets.
+
+The standalone local icon resolver respects a valid intentional
+`BD_ICON_THEME` override, otherwise the shared appearance setting
+`icon_theme`, then hicolor fallback. A changed valid selection refreshes
+bounded pin, launcher and private tray icon lookup without changing the
+host icon theme. Missing icons use labels/glyphs. Layouts are session-shell
+preferences, separate from shared appearance bundles.
+
+`./scripts/panel-layout-smoke` uses only disposable XDG data/settings and
+a fresh virtual KWin/Baby Dragon seat. It exercises actual draft editing,
+applet and pin ordering, explicit Save, real bottom dock geometry/work-area
+and exact launcher review. The optional Pillow screenshot checks inspect
+synthetic icon color changes. Physical displays, multi-panel placement,
+vertical edges and automatic hide are not covered.
+
 ### Live workspace overview
 
 In a cooperating Baby Dragon panel, choose **Workspaces** or press

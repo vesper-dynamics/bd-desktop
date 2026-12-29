@@ -6,6 +6,7 @@ fn main() {
     let mut terminal_program = None;
     let mut theme = None;
     let mut panel_edge = None;
+    let mut default_edge = None;
     let mut terminal_args = Vec::new();
     let mut iter = raw.into_iter();
     while let Some(flag) = iter.next() {
@@ -16,6 +17,16 @@ fn main() {
                     Some("bottom") => Some(true),
                     _ => {
                         eprintln!("Panel edge must be top or bottom");
+                        std::process::exit(2)
+                    }
+                };
+            }
+            "--panel-default-edge" if default_edge.is_none() => {
+                default_edge = match iter.next().as_deref() {
+                    Some("top") => Some(false),
+                    Some("bottom") => Some(true),
+                    _ => {
+                        eprintln!("Default edge must be top or bottom");
                         std::process::exit(2)
                     }
                 };
@@ -55,7 +66,7 @@ fn main() {
         });
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "bd-desktop [--attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a passive wallpaper layer using the shared approved image, or the themed fallback. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --panel-edge top|bottom places the startbar. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --media-controls opts in to the private-session bd-player Now Playing strip. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
+            "bd-desktop [--attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a passive wallpaper layer using the shared approved image, or the themed fallback. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --panel-edge top|bottom overrides the saved startbar position for this launch. --panel-default-edge top|bottom and --panel-default-reserve provide fallback layout defaults; saved panel.json otherwise wins. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --media-controls opts in to the private-session bd-player Now Playing strip. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
         );
         println!(
             "--theme NAME selects a color palette: {}",
@@ -69,6 +80,7 @@ fn main() {
     let single_enter = args.iter().any(|a| a == "--single-enter");
     let live_tasks = args.iter().any(|a| a == "--live-tasks");
     let reserve = args.iter().any(|a| a == "--reserve");
+    let default_reserve = args.iter().any(|a| a == "--panel-default-reserve");
     let background = args.iter().any(|a| a == "--background");
     let notifications = args.iter().any(|a| a == "--notifications");
     let system_status = args.iter().any(|a| a == "--system-status");
@@ -82,6 +94,7 @@ fn main() {
                 | "--launcher"
                 | "--panel"
                 | "--reserve"
+                | "--panel-default-reserve"
                 | "--background"
                 | "--live-tasks"
                 | "--single-enter"
@@ -100,7 +113,9 @@ fn main() {
             || audio_controls
             || tray
             || media_controls
-            || panel_edge.is_some()))
+            || panel_edge.is_some()
+            || default_edge.is_some()
+            || default_reserve))
         || (audio_controls && !system_status)
         || ((single_enter || terminal.is_some()) && !(panel || launcher))
         || (panel && launcher)
@@ -134,11 +149,13 @@ fn main() {
             bd_desktop::views::open_panel_with_services(
                 cx,
                 bd_desktop::views::PanelOptions {
-                    reserve,
+                    reserve: reserve || default_reserve,
+                    reserve_override: reserve.then_some(true),
                     live_tasks,
                     single_enter,
                     terminal,
-                    bottom: panel_edge.unwrap_or(false),
+                    bottom: default_edge.unwrap_or(false),
+                    edge_override: panel_edge,
                     notifications,
                     system_status,
                     audio_controls,

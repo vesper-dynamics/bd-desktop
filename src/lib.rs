@@ -5,6 +5,7 @@ pub mod attention;
 pub mod catalog;
 pub mod live_tasks;
 pub mod notifications;
+mod panel_layout;
 mod services;
 pub mod shell_control;
 pub mod state;

@@ -11,8 +11,24 @@ pub struct IconResolver {
     directories: Vec<PathBuf>,
 }
 impl IconResolver {
-    /// Use XDG data roots and the optional BD_ICON_THEME; hicolor is the fallback.
+    /// Resolve the shared icon-theme choice; deliberate valid environment overrides win.
+    pub fn selected_theme() -> String {
+        std::env::var("BD_ICON_THEME")
+            .ok()
+            .filter(|name| valid_theme(name))
+            .or_else(|| {
+                bd_theme::settings::ThemeStore::user()
+                    .and_then(|store| store.read_icon_theme().ok().flatten())
+                    .filter(|name| valid_theme(name))
+            })
+            .unwrap_or_else(|| "hicolor".into())
+    }
+    /// Use XDG data roots, shared selection and optional BD_ICON_THEME.
     pub fn current() -> Self {
+        Self::for_theme(&Self::selected_theme())
+    }
+    /// Resolve a named theme in the local XDG roots.
+    pub fn for_theme(theme: &str) -> Self {
         let data: Vec<_> = super::xdg_roots()
             .into_iter()
             .filter_map(|root| root.parent().map(Path::to_path_buf))
@@ -23,11 +39,7 @@ impl IconResolver {
         }
         roots.extend(data.iter().map(|dir| dir.join("icons")));
         let pixmaps = data.iter().map(|dir| dir.join("pixmaps")).collect();
-        let theme = std::env::var("BD_ICON_THEME")
-            .ok()
-            .filter(|name| simple(name))
-            .unwrap_or("hicolor".into());
-        Self::new(roots, pixmaps, &theme)
+        Self::new(roots, pixmaps, theme)
     }
     /// Build the search path once from supplied roots and theme inheritance.
     pub fn new(roots: Vec<PathBuf>, pixmaps: Vec<PathBuf>, theme: &str) -> Self {
@@ -123,6 +135,13 @@ impl IconResolver {
             .iter()
             .find_map(|root| candidate(root, icon))
     }
+}
+fn valid_theme(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 fn simple(value: &str) -> bool {
     !value.is_empty()

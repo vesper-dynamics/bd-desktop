@@ -281,9 +281,16 @@ impl Handle {
                     return;
                 };
                 let mut notice = String::new();
-                let resolver = crate::catalog::IconResolver::current();
+                let mut theme = crate::catalog::IconResolver::selected_theme();
+                let mut resolver = crate::catalog::IconResolver::for_theme(&theme);
                 let mut cache = BTreeMap::new();
                 loop {
+                    let selected = crate::catalog::IconResolver::selected_theme();
+                    if selected != theme {
+                        theme = selected;
+                        resolver = crate::catalog::IconResolver::for_theme(&theme);
+                        cache.clear();
+                    }
                     let entries = project(&conn, &registry, &resolver, &mut cache);
                     *view.lock().unwrap() = Snapshot {
                         entries,
