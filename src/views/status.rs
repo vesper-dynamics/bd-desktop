@@ -1,8 +1,9 @@
 //! Read-only host status and explicitly enabled shared audio controls.
+use super::popover::Origin;
 use crate::services::status::{Audio, AudioAction, Handle};
 use bd_gui::{
-    ActionAvailability, ButtonVariant, DesktopRole, DesktopSurface, LogicalSize, Role,
-    action_button, col, color, keyboard_group, progress_bar, row, section_label,
+    ActionAvailability, ButtonVariant, Role, action_button, col, color, keyboard_group,
+    progress_bar, row, section_label,
 };
 use gpui::{
     Bounds, Context, MouseButton, Pixels, Window, WindowHandle, canvas, div, prelude::*, px,
@@ -11,6 +12,7 @@ use std::{cell::Cell, rc::Rc};
 
 pub(super) struct StatusView {
     service: Handle,
+    panel_origin: Option<bool>,
     track: Rc<Cell<Bounds<Pixels>>>,
     armed: Option<Audio>,
 }
@@ -18,6 +20,7 @@ impl StatusView {
     pub(super) fn fixture() -> Self {
         Self {
             service: Handle::fixture(),
+            panel_origin: None,
             track: Default::default(),
             armed: None,
         }
@@ -61,7 +64,7 @@ impl gpui::Render for StatusView {
                     _ => "Unavailable".into(),
                 }
             ))
-            .child(section_label("Shared system audio"));
+            .child(section_label("Sound"));
         if let Some(audio) = s.audio {
             let capture = self.track.clone();
             let enabled = self.service.controls() && audio.sink.is_some();
@@ -72,7 +75,7 @@ impl gpui::Render for StatusView {
             };
             root = root
                 .child(format!(
-                    "Default sink · {}%{}",
+                    "Default output · {}%{}",
                     audio.volume,
                     if audio.muted { " · Muted" } else { "" }
                 ))
@@ -161,21 +164,23 @@ impl gpui::Render for StatusView {
                         )),
                 )
                 .child(div().text_color(color(Role::Muted)).child(if enabled {
-                    "Audio controls affect the shared host default sink."
+                    "Volume changes also affect your existing desktop."
                 } else if self.service.controls() {
-                    "Audio sink identity unavailable; controls disabled."
+                    "Audio output is unavailable; controls disabled."
                 } else {
-                    "Read-only preview; host audio unchanged."
+                    "Volume controls are disabled in this preview."
                 }));
         } else {
-            root = root.child("PipeWire/WirePlumber status unavailable");
+            root = root.child("Sound status unavailable");
         }
-        root.when(!s.notice.is_empty(), |d| d.child(s.notice))
+        let content = root
+            .when(!s.notice.is_empty(), |d| d.child(s.notice))
             .child(
-                div().text_color(color(Role::Muted)).child(
-                    "Power and network are read-only until the hardware session is available.",
-                ),
-            )
+                div()
+                    .text_color(color(Role::Muted))
+                    .child("Power and network settings are unavailable in this session."),
+            );
+        super::popover::reveal(content, self.panel_origin, true)
     }
 }
 #[derive(Default)]
@@ -191,28 +196,27 @@ impl StatusSurface {
             self.handle = Some(h);
         }
     }
-    pub(super) fn open(&mut self, service: &Handle, cx: &mut Context<super::panel::Panel>) {
+    pub(super) fn open(
+        &mut self,
+        service: &Handle,
+        origin: Origin,
+        cx: &mut Context<super::panel::Panel>,
+    ) {
         if self.opening {
             return;
         }
         if let Some(h) = self.handle.take()
-            && h.update(cx, |_, w, _| w.activate_window()).is_ok()
+            && h.update(cx, |_, w, _| w.remove_window()).is_ok()
         {
-            self.handle = Some(h);
             return;
         }
-        let options = DesktopSurface::new(
-            "org.babydragon.status",
-            DesktopRole::Launcher(LogicalSize::new(410., 330.).unwrap()),
-        )
-        .unwrap()
-        .options(None)
-        .unwrap();
+        let options = origin.options("org.babydragon.status", 410., 330.);
         let service = service.clone();
         self.opening = true;
         let opening = cx.open_window(options, move |_, cx| {
             cx.new(|_| StatusView {
                 service,
+                panel_origin: Some(origin.bottom),
                 track: Default::default(),
                 armed: None,
             })

@@ -64,3 +64,21 @@ Hardware key delivery, actual audio service, physical output, fullscreen and
 human pointer interaction were not exercised by this fixture. See
 [session-security](docs/session-security.md) for production authentication
 and encrypted keyring gates; no PAM/login or keyring changes were made.
+
+## Panel-connected menus
+
+Launcher and pin review, calendar, status, tray, notifications, appearance,
+clicked workspace overview and layout editor use the originating control's
+logical position. Geometry clamps to the output, accounts for centered dock
+offsets and reserving or non-reserving panels, and uses a 170 ms one-shot
+edge-directed slide/fade (GPUI reduced-motion handling). The global overview
+shortcut remains a centered overview. The old Quit shell applet is absent
+from new layouts and ignored on loading legacy layouts without rewriting
+saved bytes; closing the preview window or using the native recovery shortcut
+remains the correct exit path. No false logout/power action is exposed.
+The strict check passed 35 unit tests and 7 catalog tests, including old
+layout preservation and geometry bounds. Private panel-layout smoke passed
+actual top/bottom launcher and calendar toggle/position, dock offset,
+pin review, explicit layout save, and independent app launch. Private
+overview smoke also passed. Physical input and animation perception remain
+for everyday use; no host session was changed.

@@ -17,6 +17,7 @@ enum Page {
 }
 pub(super) struct LayoutView {
     panel: WeakEntity<Panel>,
+    bottom: bool,
     saved: Layout,
     draft: Layout,
     defaults: Layout,
@@ -51,6 +52,7 @@ impl LayoutView {
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         Self {
             panel,
+            bottom: false,
             saved: layout.clone(),
             draft: layout,
             defaults,
@@ -60,6 +62,10 @@ impl LayoutView {
             focus,
             notice,
         }
+    }
+    pub(super) fn with_panel_origin(mut self, bottom: bool) -> Self {
+        self.bottom = bottom;
+        self
     }
     fn ready(condition: bool) -> ActionAvailability {
         if condition {
@@ -230,7 +236,7 @@ impl LayoutView {
 impl gpui::Render for LayoutView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dirty = self.saved != self.draft;
-        keyboard_group(col())
+        let content = keyboard_group(col())
             .size_full()
             .p_3()
             .gap_2()
@@ -410,6 +416,7 @@ impl gpui::Render for LayoutView {
                         Self::ready(dirty || !self.notice.is_empty()),
                         cx.listener(|v, _, _, cx| v.save(cx)),
                     )),
-            )
+            );
+        super::popover::reveal(content, Some(self.bottom), false)
     }
 }

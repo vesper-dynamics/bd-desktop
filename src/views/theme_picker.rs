@@ -1,15 +1,18 @@
 //! Explicit palette chooser; preview swatches never change appearance.
+use super::popover::Origin;
 use bd_gui::{
-    ActionAvailability, ButtonVariant, DesktopRole, DesktopSurface, DesktopTheme, LogicalSize,
-    Role, action_button, col, color, keyboard_group, row, section_label,
+    ActionAvailability, ButtonVariant, DesktopTheme, Role, action_button, col, color,
+    keyboard_group, row, section_label,
 };
 use gpui::{Context, Window, WindowHandle, div, prelude::*, px};
 
-struct ThemeView;
+struct ThemeView {
+    bottom: bool,
+}
 impl gpui::Render for ThemeView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = bd_gui::active_theme();
-        keyboard_group(col())
+        let content = keyboard_group(col())
             .size_full()
             .p_3()
             .bg(bd_gui::canvas_bg())
@@ -74,7 +77,8 @@ impl gpui::Render for ThemeView {
                                 },
                             ))
                     })),
-            )
+            );
+        super::popover::reveal(content, Some(self.bottom), true)
     }
 }
 #[derive(Default)]
@@ -90,25 +94,22 @@ impl ThemeSurface {
             self.handle = Some(h);
         }
     }
-    pub(super) fn open(&mut self, cx: &mut Context<super::panel::Panel>) {
+    pub(super) fn open(&mut self, origin: Origin, cx: &mut Context<super::panel::Panel>) {
         if self.opening {
             return;
         }
         if let Some(h) = self.handle.take()
-            && h.update(cx, |_, w, _| w.activate_window()).is_ok()
+            && h.update(cx, |_, w, _| w.remove_window()).is_ok()
         {
-            self.handle = Some(h);
             return;
         }
-        let options = DesktopSurface::new(
-            "org.babydragon.appearance",
-            DesktopRole::Launcher(LogicalSize::new(410., 540.).unwrap()),
-        )
-        .unwrap()
-        .options(None)
-        .unwrap();
+        let options = origin.options("org.babydragon.appearance", 410., 540.);
         self.opening = true;
-        let opening = cx.open_window(options, |_, cx| cx.new(|_| ThemeView));
+        let opening = cx.open_window(options, move |_, cx| {
+            cx.new(|_| ThemeView {
+                bottom: origin.bottom,
+            })
+        });
         cx.spawn(async move |weak, cx| {
             let result = opening.await;
             let _ = weak.update(cx, |panel, cx| {

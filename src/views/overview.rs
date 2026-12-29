@@ -2,6 +2,7 @@
 use super::{
     overview_model::{Intent, Projection, Workspace, clipped},
     panel::Panel,
+    popover::Origin,
 };
 use crate::{
     live_tasks::TaskSnapshot,
@@ -19,6 +20,7 @@ use std::time::{Duration, Instant};
 
 struct View {
     projection: Projection,
+    panel_origin: Option<bool>,
     control: ShellControl,
     focus: FocusHandle,
     selected: Option<String>,
@@ -36,6 +38,7 @@ impl View {
         window.focus(&focus, cx);
         Self {
             projection,
+            panel_origin: None,
             control,
             focus,
             selected: None,
@@ -425,7 +428,7 @@ impl gpui::Render for View {
                     }))
                 });
         }
-        keyboard_group(col())
+        let content = keyboard_group(col())
             .size_full()
             .p_3()
             .gap_2()
@@ -453,7 +456,7 @@ impl gpui::Render for View {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(color(Role::Muted))
-                                    .child("Live compositor layout · schematic, not a screenshot"),
+                                    .child("Choose a workspace or window"),
                             ),
                     )
                     .child(action_button(
@@ -488,7 +491,8 @@ impl gpui::Render for View {
                             .map(|space| self.workspace_card(space, map_width, map_height, cx)),
                     ),
             )
-            .child(footer)
+            .child(footer);
+        super::popover::reveal(content, self.panel_origin, false)
     }
 }
 
@@ -503,6 +507,7 @@ impl Surface {
         &mut self,
         control: Option<&ShellControl>,
         tasks: &TaskSnapshot,
+        origin: Option<Origin>,
         cx: &mut Context<Panel>,
     ) {
         if let Some(handle) = self.window.take() {
@@ -520,14 +525,18 @@ impl Surface {
         let Some(projection) = Projection::new(&control.snapshot(), tasks) else {
             return;
         };
-        let Some(options) = options(projection.output) else {
+        let Some(options) = options_at(projection.output, origin) else {
             return;
         };
         let control = control.clone();
         self.opening = true;
         self.wanted = true;
         let opening = cx.open_window(options, move |w, cx| {
-            cx.new(|cx| View::new(projection, control, w, cx))
+            cx.new(|cx| {
+                let mut view = View::new(projection, control, w, cx);
+                view.panel_origin = origin.map(|o| o.bottom);
+                view
+            })
         });
         cx.spawn(async move |weak, cx| {
             let result = opening.await;
@@ -573,17 +582,21 @@ impl Surface {
         }
     }
 }
-fn options(output: Option<(i32, i32)>) -> Option<gpui::WindowOptions> {
+fn options_at(output: Option<(i32, i32)>, origin: Option<Origin>) -> Option<gpui::WindowOptions> {
     let (w, h) = output.unwrap_or((1000, 700));
     let width = (w - 24).clamp(360, 1100) as f32;
     let height = (h - 24).clamp(360, 720) as f32;
-    let mut options = DesktopSurface::new(
-        "org.babydragon.overview",
-        DesktopRole::Launcher(LogicalSize::new(width, height).ok()?),
-    )
-    .ok()?
-    .options(None)
-    .ok()?;
+    let mut options = if let Some(origin) = origin {
+        origin.options("org.babydragon.overview", width, height)
+    } else {
+        DesktopSurface::new(
+            "org.babydragon.overview",
+            DesktopRole::Launcher(LogicalSize::new(width, height).ok()?),
+        )
+        .ok()?
+        .options(None)
+        .ok()?
+    };
     if let WindowKind::LayerShell(layer) = &mut options.kind {
         layer.keyboard_interactivity = KeyboardInteractivity::Exclusive;
     }
@@ -592,7 +605,7 @@ fn options(output: Option<(i32, i32)>) -> Option<gpui::WindowOptions> {
 
 #[test]
 fn overview_is_overlay_nonreserving_and_keyboard_scope() {
-    let options = options(Some((1280, 800))).unwrap();
+    let options = options_at(Some((1280, 800)), None).unwrap();
     let WindowKind::LayerShell(layer) = options.kind else {
         panic!("not layer shell")
     };

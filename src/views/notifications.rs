@@ -1,4 +1,5 @@
 //! GPUI notification toast and history drawer. Rendering alone cannot invoke actions.
+use super::popover::Origin;
 use crate::notifications::{Action, Handle, Notice};
 use bd_gui::{
     ActionAvailability, ButtonVariant, Corner, DesktopRole, DesktopSurface, LogicalSize, Role,
@@ -30,12 +31,13 @@ impl gpui::Render for Toast {
 }
 
 pub(super) struct HistoryView {
+    bottom: bool,
     pub service: Handle,
 }
 impl gpui::Render for HistoryView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.service.snapshot();
-        keyboard_group(col())
+        let content = keyboard_group(col())
             .size_full()
             .p_3()
             .bg(bd_gui::canvas_bg())
@@ -90,7 +92,8 @@ impl gpui::Render for HistoryView {
                             .child(h.notice.summary.clone())
                             .child(h.notice.body.clone())
                     })),
-            )
+            );
+        super::popover::reveal(content, Some(self.bottom), true)
     }
 }
 
@@ -247,28 +250,29 @@ impl Surfaces {
             self.history = Some(handle);
         }
     }
-    pub(super) fn open_history(&mut self, service: &Handle, cx: &mut Context<super::panel::Panel>) {
+    pub(super) fn open_history(
+        &mut self,
+        service: &Handle,
+        origin: Origin,
+        cx: &mut Context<super::panel::Panel>,
+    ) {
         if self.opening_history {
             return;
         }
         if let Some(handle) = self.history.take()
-            && handle.update(cx, |_, w, _| w.activate_window()).is_ok()
+            && handle.update(cx, |_, w, _| w.remove_window()).is_ok()
         {
-            self.history = Some(handle);
             return;
         }
-        let Ok(surface) = DesktopSurface::new(
-            "org.babydragon.notifications",
-            DesktopRole::Launcher(LogicalSize::new(460., 560.).unwrap()),
-        ) else {
-            return;
-        };
-        let Ok(options) = surface.options(None) else {
-            return;
-        };
+        let options = origin.options("org.babydragon.notifications", 460., 560.);
         let service = service.clone();
         self.opening_history = true;
-        let opening = cx.open_window(options, move |_, cx| cx.new(|_| HistoryView { service }));
+        let opening = cx.open_window(options, move |_, cx| {
+            cx.new(|_| HistoryView {
+                service,
+                bottom: origin.bottom,
+            })
+        });
         cx.spawn(async move |weak, cx| {
             let result = opening.await;
             let _ = weak.update(cx, |panel, cx| {

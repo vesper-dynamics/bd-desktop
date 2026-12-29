@@ -40,7 +40,7 @@ cargo run --locked -- --panel
 WAYLAND_DISPLAY=bd-dragon-1 cargo run --locked -- --panel --reserve --background
 ```
 
-Quit the shell with its own Quit shell button. No session files, login manager, wallpaper settings or existing compositor are changed or installed. The optional wallpaper is only a temporary Baby Dragon Wayland background surface and reads only the explicitly reviewed image selected in bd-settings.
+Close the nested desktop window when finished (the experimental native session exits with Ctrl+Alt+Esc). No session files, login manager, wallpaper settings or existing compositor are changed or installed. The optional wallpaper is only a temporary Baby Dragon Wayland background surface and reads only the explicitly reviewed image selected in bd-settings.
 
 Catalog reads the XDG application roots and applies precedence, hidden flags and common Exec field codes from the [Desktop Entry specification](https://specifications.freedesktop.org/desktop-entry/latest-single/). The launcher uses literal argv without adding a shell. Unsupported entries are disabled. Local PNG/SVG icons follow the shared appearance icon theme, with deliberate BD_ICON_THEME override and inherited theme/hicolor/pixmaps fallback. Terminal entries remain disabled unless explicitly configured. Localized labels and D-Bus application activation are not complete; the private-session StatusNotifier tray, notifications and status adapters are available only when explicitly configured.
 
@@ -117,6 +117,8 @@ For the interactive panel, build this project and run the cooperating-shell exam
 ![Actual panel layout editor, with placement, dock style, reserve controls, and reorderable applets](assets/screenshots/panel-layout.png)
 
 *The live editor in the same disposable nested session; changes stay in a draft until explicit Save.*
+
+Menus open adjacent to the control that launched them, at either edge or on the dock. They slide a short distance away from the panel and fade in; reduced-motion settings skip the animation. Click an already-open quick menu control again to close it; the larger layout editor preserves its draft until deliberately closed. The obsolete Quit shell applet is no longer displayed; old saved layouts are read without rewriting their file.
 
 A cooperating Baby Dragon panel includes a fixed **Layout** button. Move
 applets earlier/later, remove or add named existing applets, and switch

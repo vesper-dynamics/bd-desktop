@@ -1,13 +1,13 @@
 //! Named desktop surfaces and explicit shell controls. No session or display settings are changed.
-use super::LauncherView;
+use super::{LauncherView, popover::Origin};
 use crate::catalog::{Application, Catalog, IconResolver, LaunchSpec, xdg_roots};
 use crate::panel_layout::{
     Applet, Layout, Placement, Presentation,
     store::{Review, Store},
 };
 use bd_gui::{
-    ActionAvailability, AppWindowSpec, ButtonVariant, DesktopRole, DesktopSurface, Edge,
-    LogicalSize, Role, action_button, color, keyboard_group, row,
+    ActionAvailability, AppWindowSpec, ButtonVariant, DesktopRole, DesktopSurface, Edge, Role,
+    action_button, color, keyboard_group, row,
 };
 use gpui::{App, Context, Window, WindowHandle, div, prelude::*, px};
 use std::{rc::Rc, time::Duration};
@@ -47,6 +47,27 @@ pub(super) struct Panel {
     pub(super) overview: super::overview::Surface,
 }
 impl Panel {
+    pub(super) fn menu_origin(
+        &self,
+        event: &gpui::ClickEvent,
+        window: &Window,
+        cx: &App,
+    ) -> Origin {
+        let output = self
+            .control
+            .as_ref()
+            .map(|control| control.snapshot())
+            .filter(|s| s.ok)
+            .map(|s| (s.output_width, s.output_height));
+        Origin::from_panel(
+            self.layout.edge.bottom(),
+            self.layout.reserve,
+            output,
+            event,
+            window,
+            cx,
+        )
+    }
     fn refresh_pin_icons(&mut self) {
         let now = std::time::Instant::now();
         let changed = self.pin_ids != self.layout.pins;
@@ -76,7 +97,7 @@ impl Panel {
                 .collect();
         }
     }
-    fn open_pin(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn open_pin(&mut self, id: &str, origin: Origin, cx: &mut Context<Self>) {
         if self.opening || !self.layout.pins.iter().any(|pin| pin == id) {
             return;
         }
@@ -92,16 +113,10 @@ impl Panel {
         if let Some(existing) = self.launcher.take() {
             let _ = existing.update(cx, |_, w, _| w.remove_window());
         }
-        let options = DesktopSurface::new(
-            "org.babydragon.launcher",
-            DesktopRole::Launcher(LogicalSize::new(540., 460.).unwrap()),
-        )
-        .unwrap()
-        .options(None)
-        .unwrap();
+        let options = origin.options("org.babydragon.launcher", 540., 460.);
         self.opening = true;
         let opening = cx.open_window(options, move |w, cx| {
-            cx.new(|cx| LauncherView::new_pinned(app, w, cx))
+            cx.new(|cx| LauncherView::new_pinned(app, w, cx).with_panel_origin(origin.bottom))
         });
         cx.spawn(async move |weak, cx| {
             let result = opening.await;
@@ -116,7 +131,7 @@ impl Panel {
         })
         .detach();
     }
-    fn open_layout(&mut self, cx: &mut Context<Self>) {
+    fn open_layout(&mut self, origin: Origin, cx: &mut Context<Self>) {
         let Some(store) = &self.layout_store else {
             return;
         };
@@ -146,14 +161,7 @@ impl Panel {
         let defaults = self.defaults.clone();
         let catalog = self.catalog.clone();
         let panel = cx.entity().downgrade();
-        let Some(mut options) = DesktopSurface::new(
-            "org.babydragon.layout",
-            DesktopRole::Launcher(LogicalSize::new(820., 610.).unwrap()),
-        )
-        .ok()
-        .and_then(|s| s.options(None).ok()) else {
-            return;
-        };
+        let mut options = origin.options("org.babydragon.layout", 820., 610.);
         if let gpui::WindowKind::LayerShell(layer) = &mut options.kind {
             layer.keyboard_interactivity = gpui::layer_shell::KeyboardInteractivity::Exclusive;
         }
@@ -163,6 +171,7 @@ impl Panel {
                 super::layout_editor::LayoutView::new(
                     panel, layout, defaults, catalog, notice, w, cx,
                 )
+                .with_panel_origin(origin.bottom)
             })
         });
         cx.spawn(async move |weak, cx| {
@@ -253,31 +262,27 @@ impl Panel {
         cx.notify();
         Ok(())
     }
-    fn open_launcher(&mut self, cx: &mut Context<Self>) {
+    fn open_launcher(&mut self, origin: Origin, cx: &mut Context<Self>) {
         if self.opening {
             return;
         }
         if let Some(existing) = self.launcher.take()
             && existing
-                .update(cx, |_, window, _| window.activate_window())
+                .update(cx, |_, window, _| window.remove_window())
                 .is_ok()
         {
-            self.launcher = Some(existing);
             return;
         }
         let catalog = (*self.catalog).clone();
         let single_enter = self.single_enter;
-        let options = DesktopSurface::new(
-            "org.babydragon.launcher",
-            DesktopRole::Launcher(LogicalSize::new(540., 460.).unwrap()),
-        )
-        .unwrap()
-        .options(None)
-        .unwrap();
+        let options = origin.options("org.babydragon.launcher", 540., 460.);
         self.opening = true;
         let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title("Baby Dragon launcher");
-            cx.new(|cx| LauncherView::new_with_mode(catalog, true, single_enter, window, cx))
+            cx.new(|cx| {
+                LauncherView::new_with_mode(catalog, true, single_enter, window, cx)
+                    .with_panel_origin(origin.bottom)
+            })
         });
         cx.spawn(async move |weak, cx| {
             let result = opening.await;
@@ -292,13 +297,14 @@ impl Panel {
         })
         .detach();
     }
-    fn toggle_overview(&mut self, cx: &mut Context<Self>) {
+    fn toggle_overview(&mut self, origin: Option<Origin>, cx: &mut Context<Self>) {
         let tasks = self
             .tasks
             .as_ref()
             .map(|t| t.snapshot())
             .unwrap_or_default();
-        self.overview.toggle(self.control.as_ref(), &tasks, cx);
+        self.overview
+            .toggle(self.control.as_ref(), &tasks, origin, cx);
     }
     fn task_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::shell_control::Action;
@@ -387,9 +393,6 @@ impl Panel {
                 }),
             )));
         }
-        if shown == 0 {
-            strip = strip.child("No open windows");
-        }
         if count > shown {
             strip = strip.child(format!("+{}", count - shown));
         }
@@ -418,7 +421,10 @@ impl Panel {
                 } else {
                     ActionAvailability::Ready
                 },
-                cx.listener(|panel, _, _, cx| panel.open_launcher(cx)),
+                cx.listener(|panel, e, w, cx| {
+                    let origin = panel.menu_origin(e, w, cx);
+                    panel.open_launcher(origin, cx)
+                }),
             )
             .into_any_element(),
             Applet::Overview if self.control.is_some() => action_button(
@@ -430,7 +436,10 @@ impl Panel {
                 } else {
                     ActionAvailability::Disabled
                 },
-                cx.listener(|panel, _, _, cx| panel.toggle_overview(cx)),
+                cx.listener(|panel, e, w, cx| {
+                    let origin = panel.menu_origin(e, w, cx);
+                    panel.toggle_overview(Some(origin), cx)
+                }),
             )
             .into_any_element(),
             Applet::Tasks => self.task_strip(cx).into_any_element(),
@@ -469,7 +478,10 @@ impl Panel {
                                 .cursor_pointer()
                                 .hover(|d| d.bg(color(Role::Hover)))
                                 .focus_visible(|d| d.border_color(color(Role::Accent)))
-                                .on_click(cx.listener(move |p, _, _, cx| p.open_pin(&id, cx)))
+                                .on_click(cx.listener(move |p, e, w, cx| {
+                                    let origin = p.menu_origin(e, w, cx);
+                                    p.open_pin(&id, origin, cx)
+                                }))
                         })
                         .when(!enabled, |d| {
                             d.text_color(color(Role::Disabled))
@@ -492,8 +504,9 @@ impl Panel {
                     },
                     ButtonVariant::Secondary,
                     ActionAvailability::Ready,
-                    cx.listener(move |p, _, _, cx| {
-                        p.notification_surfaces.open_history(&service, cx)
+                    cx.listener(move |p, e, w, cx| {
+                        let origin = p.menu_origin(e, w, cx);
+                        p.notification_surfaces.open_history(&service, origin, cx)
                     }),
                 )
                 .into_any_element()
@@ -515,7 +528,10 @@ impl Panel {
                     label,
                     ButtonVariant::Ghost,
                     ActionAvailability::Ready,
-                    cx.listener(move |p, _, _, cx| p.status_surface.open(&service, cx)),
+                    cx.listener(move |p, e, w, cx| {
+                        let origin = p.menu_origin(e, w, cx);
+                        p.status_surface.open(&service, origin, cx)
+                    }),
                 )
                 .into_any_element()
             }
@@ -529,7 +545,10 @@ impl Panel {
                 },
                 ButtonVariant::Ghost,
                 ActionAvailability::Ready,
-                cx.listener(|p, _, _, cx| p.theme_surface.open(cx)),
+                cx.listener(|p, e, w, cx| {
+                    let origin = p.menu_origin(e, w, cx);
+                    p.theme_surface.open(origin, cx)
+                }),
             )
             .into_any_element(),
             Applet::Clock => action_button(
@@ -537,15 +556,10 @@ impl Panel {
                 crate::services::calendar::clock(),
                 ButtonVariant::Ghost,
                 ActionAvailability::Ready,
-                cx.listener(|p, _, _, cx| p.calendar.open(cx)),
-            )
-            .into_any_element(),
-            Applet::Quit => action_button(
-                "close-panel",
-                "Quit shell",
-                ButtonVariant::Secondary,
-                ActionAvailability::Ready,
-                |_, _, cx| cx.quit(),
+                cx.listener(|p, e, w, cx| {
+                    let origin = p.menu_origin(e, w, cx);
+                    p.calendar.open(origin, cx)
+                }),
             )
             .into_any_element(),
             _ => return None,
@@ -591,7 +605,10 @@ impl gpui::Render for Panel {
                     } else {
                         ActionAvailability::Ready
                     },
-                    cx.listener(|panel, _, _, cx| panel.open_layout(cx)),
+                    cx.listener(|panel, e, w, cx| {
+                        let origin = panel.menu_origin(e, w, cx);
+                        panel.open_layout(origin, cx)
+                    }),
                 ))
             })
     }
@@ -854,7 +871,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                             if panel.control.as_ref().is_some_and(
                                 crate::shell_control::ShellControl::take_overview_event,
                             ) {
-                                panel.toggle_overview(cx);
+                                panel.toggle_overview(None, cx);
                             }
                             panel.osd.refresh(
                                 snapshot.as_ref(),

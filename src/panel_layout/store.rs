@@ -54,7 +54,11 @@ impl Store {
             String::new()
         };
         Loaded {
-            layout: state.unwrap_or(fallback),
+            layout: {
+                let mut layout = state.unwrap_or(fallback);
+                layout.remove(super::Applet::Quit);
+                layout
+            },
             review,
             notice,
         }
@@ -195,6 +199,21 @@ mod tests {
         assert_eq!(store.load(defaults.clone()).layout, next);
         assert!(store.save(&loaded.review, &defaults).is_err());
         assert!(store.save(&saved, &defaults).is_ok());
+    }
+    #[test]
+    fn legacy_quit_applet_is_hidden_without_rewriting_user_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("panel.json");
+        let store = Store::at(&path);
+        let defaults = Layout::defaults(true, true);
+        let mut legacy = defaults.clone();
+        legacy.applets.push(super::super::Applet::Quit);
+        let bytes = serde_json::to_vec(&legacy).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let loaded = store.load(defaults.clone());
+        assert_eq!(loaded.layout, defaults);
+        assert!(loaded.notice.is_empty());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
     }
     #[test]
     fn malformed_fallback_and_symlink_refusal() {

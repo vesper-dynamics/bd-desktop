@@ -1,8 +1,9 @@
 //! Bounded private tray view; each click produces one typed activation intent.
+use super::popover::Origin;
 use crate::services::tray::{Entry, Handle};
 use bd_gui::{
-    ActionAvailability, ButtonVariant, DesktopRole, DesktopSurface, LogicalSize, Role,
-    action_button, col, color, keyboard_group, row, section_label,
+    ActionAvailability, ButtonVariant, Role, action_button, col, color, keyboard_group, row,
+    section_label,
 };
 use gpui::{Context, Div, Window, WindowHandle, div, prelude::*, px};
 fn icon(entry: &Entry) -> impl IntoElement {
@@ -52,16 +53,20 @@ pub(super) fn strip(handle: &Handle, cx: &mut Context<super::panel::Panel>) -> D
         },
         ButtonVariant::Ghost,
         ActionAvailability::Ready,
-        cx.listener(move |p, _, _, cx| p.tray_surface.open(&service, cx)),
+        cx.listener(move |p, e, w, cx| {
+            let origin = p.menu_origin(e, w, cx);
+            p.tray_surface.open(&service, origin, cx)
+        }),
     ))
 }
 struct TrayView {
+    bottom: bool,
     service: Handle,
 }
 impl gpui::Render for TrayView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.service.snapshot();
-        keyboard_group(col())
+        let content = keyboard_group(col())
             .size_full()
             .p_3()
             .bg(bd_gui::canvas_bg())
@@ -69,7 +74,7 @@ impl gpui::Render for TrayView {
             .child(
                 row()
                     .justify_between()
-                    .child(section_label("Private session tray"))
+                    .child(section_label("Background apps"))
                     .child(action_button(
                         "close-tray",
                         "Close",
@@ -101,7 +106,7 @@ impl gpui::Render for TrayView {
                             .child(div().flex_1().child(item.title.clone()))
                             .child(action_button(
                                 "activate",
-                                "Activate",
+                                "Open",
                                 ButtonVariant::Secondary,
                                 ActionAvailability::Ready,
                                 move |_, _, _| {
@@ -109,7 +114,8 @@ impl gpui::Render for TrayView {
                                 },
                             ))
                     })),
-            )
+            );
+        super::popover::reveal(content, Some(self.bottom), true)
     }
 }
 #[derive(Default)]
@@ -125,26 +131,29 @@ impl TraySurface {
             self.handle = Some(h);
         }
     }
-    pub(super) fn open(&mut self, service: &Handle, cx: &mut Context<super::panel::Panel>) {
+    pub(super) fn open(
+        &mut self,
+        service: &Handle,
+        origin: Origin,
+        cx: &mut Context<super::panel::Panel>,
+    ) {
         if self.opening {
             return;
         }
         if let Some(h) = self.handle.take()
-            && h.update(cx, |_, w, _| w.activate_window()).is_ok()
+            && h.update(cx, |_, w, _| w.remove_window()).is_ok()
         {
-            self.handle = Some(h);
             return;
         }
-        let options = DesktopSurface::new(
-            "org.babydragon.tray",
-            DesktopRole::Launcher(LogicalSize::new(360., 420.).unwrap()),
-        )
-        .unwrap()
-        .options(None)
-        .unwrap();
+        let options = origin.options("org.babydragon.tray", 360., 420.);
         let service = service.clone();
         self.opening = true;
-        let opening = cx.open_window(options, move |_, cx| cx.new(|_| TrayView { service }));
+        let opening = cx.open_window(options, move |_, cx| {
+            cx.new(|_| TrayView {
+                service,
+                bottom: origin.bottom,
+            })
+        });
         cx.spawn(async move |weak, cx| {
             let result = opening.await;
             let _ = weak.update(cx, |p, cx| {

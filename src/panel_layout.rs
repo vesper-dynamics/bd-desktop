@@ -36,7 +36,7 @@ pub(crate) enum Applet {
     Quit,
 }
 impl Applet {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 10] = [
         Self::Applications,
         Self::Overview,
         Self::Tasks,
@@ -47,7 +47,6 @@ impl Applet {
         Self::Tray,
         Self::Theme,
         Self::Clock,
-        Self::Quit,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -61,7 +60,7 @@ impl Applet {
             Self::Tray => "System tray",
             Self::Theme => "Shared appearance",
             Self::Clock => "Clock & calendar",
-            Self::Quit => "Quit shell",
+            Self::Quit => "Exit preview (legacy)",
         }
     }
 }
@@ -94,7 +93,7 @@ impl Layout {
     }
     pub fn validate(&self) -> bool {
         self.version == 1
-            && self.applets.len() <= Applet::ALL.len()
+            && self.applets.len() <= Applet::ALL.len() + 1
             && self.applets.iter().collect::<BTreeSet<_>>().len() == self.applets.len()
             && self.pins.len() <= MAX_PINS
             && self.pins.iter().all(|id| valid_pin(id))

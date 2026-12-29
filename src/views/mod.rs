@@ -7,6 +7,7 @@ mod layout_editor;
 mod media;
 mod notifications;
 mod panel;
+mod popover;
 mod service_preview;
 mod status;
 pub use service_preview::ServicePreview;

@@ -12,6 +12,7 @@ impl ServicePreview {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             calendar: cx.new(|_| Calendar {
+                panel_origin: None,
                 month: jiff::civil::Date::new(2024, 2, 1).unwrap(),
             }),
             status: cx.new(|_| StatusView::fixture()),

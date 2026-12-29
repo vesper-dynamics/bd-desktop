@@ -12,6 +12,7 @@ use gpui::{
 /// Window or embedded launcher backed by the same pure state model.
 pub struct LauncherView {
     state: Launcher,
+    panel_origin: Option<bool>,
     search: Entity<TextField>,
     status: String,
     scroll: UniformListScrollHandle,
@@ -82,6 +83,7 @@ impl LauncherView {
         .detach();
         Self {
             state: Launcher::new(catalog),
+            panel_origin: None,
             search,
             status: String::new(),
             scroll: UniformListScrollHandle::new(),
@@ -90,6 +92,10 @@ impl LauncherView {
             icons,
             icon_theme,
         }
+    }
+    pub(super) fn with_panel_origin(mut self, bottom: bool) -> Self {
+        self.panel_origin = Some(bottom);
+        self
     }
     pub(super) fn new_pinned(
         app: crate::catalog::Application,
@@ -181,7 +187,7 @@ fn resolve_icons(
 impl gpui::Render for LauncherView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let host = cx.entity();
-        keyboard_group(div())
+        let content = keyboard_group(div())
             .on_key_down(cx.listener(Self::key))
             .size_full()
             .flex()
@@ -356,6 +362,7 @@ impl gpui::Render for LauncherView {
                 self.status.clone()
             } else {
                 "Synthetic demo: application execution disabled.".into()
-            }))
+            }));
+        super::popover::reveal(content, self.panel_origin, false)
     }
 }

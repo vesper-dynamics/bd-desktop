@@ -1,14 +1,15 @@
 //! On-demand, read-only local calendar surface.
+use super::popover::Origin;
 use crate::services::calendar::{month_grid, month_title, move_month};
 use bd_gui::{
-    ActionAvailability, ButtonVariant, DesktopRole, DesktopSurface, LogicalSize, Role,
-    action_button, col, color, keyboard_group, row,
+    ActionAvailability, ButtonVariant, Role, action_button, col, color, keyboard_group, row,
 };
 use gpui::{Context, Window, WindowHandle, div, prelude::*, px};
 use jiff::{Zoned, civil::Date};
 
 pub(super) struct Calendar {
     pub(super) month: Date,
+    pub(super) panel_origin: Option<bool>,
 }
 impl gpui::Render for Calendar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -71,7 +72,7 @@ impl gpui::Render for Calendar {
                     .child(day.map_or(String::new(), |d| d.to_string()))
             })));
         }
-        content.child(
+        let content = content.child(
             row()
                 .justify_between()
                 .child(action_button(
@@ -91,7 +92,8 @@ impl gpui::Render for Calendar {
                     ActionAvailability::Ready,
                     |_, w, _| w.remove_window(),
                 )),
-        )
+        );
+        super::popover::reveal(content, self.panel_origin, true)
     }
 }
 #[derive(Default)]
@@ -100,27 +102,21 @@ pub(super) struct CalendarSurface {
     opening: bool,
 }
 impl CalendarSurface {
-    pub(super) fn open(&mut self, cx: &mut Context<super::panel::Panel>) {
+    pub(super) fn open(&mut self, origin: Origin, cx: &mut Context<super::panel::Panel>) {
         if self.opening {
             return;
         }
         if let Some(handle) = self.handle.take()
-            && handle.update(cx, |_, w, _| w.activate_window()).is_ok()
+            && handle.update(cx, |_, w, _| w.remove_window()).is_ok()
         {
-            self.handle = Some(handle);
             return;
         }
-        let options = DesktopSurface::new(
-            "org.babydragon.calendar",
-            DesktopRole::Launcher(LogicalSize::new(360., 370.).unwrap()),
-        )
-        .unwrap()
-        .options(None)
-        .unwrap();
+        let options = origin.options("org.babydragon.calendar", 360., 370.);
         self.opening = true;
-        let opening = cx.open_window(options, |_, cx| {
+        let opening = cx.open_window(options, move |_, cx| {
             cx.new(|_| Calendar {
                 month: Zoned::now().date(),
+                panel_origin: Some(origin.bottom),
             })
         });
         cx.spawn(async move |weak, cx| {
