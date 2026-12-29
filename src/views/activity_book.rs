@@ -14,6 +14,7 @@ struct BookView {
     book: Book,
     search: Entity<TextField>,
     notice: String,
+    menu_open: bool,
     confirm_clear: bool,
     busy: bool,
 }
@@ -122,6 +123,7 @@ impl BookView {
             book,
             search,
             notice,
+            menu_open: false,
             confirm_clear: false,
             busy: false,
         }
@@ -179,61 +181,108 @@ fn stamp(ms: u64) -> String {
         })
         .unwrap_or_else(|_| "Time unknown".into())
 }
-fn chrome(w: &Window) -> gpui::Div {
-    use bd_gui::{Icon, drag_spacer, icon_button, icon_view, titlebar_shell};
-    let client = matches!(w.window_decorations(), gpui::Decorations::Client { .. });
-    let controls = w.window_controls();
-    let maximized = w.is_maximized();
-    titlebar_shell()
-        .child(
-            row()
-                .gap_2()
-                .h_full()
-                .px_2()
-                .child(icon_view(Icon::Review, 18., Role::Accent))
-                .child("Activity")
-                .when(client, |d| {
-                    d.on_mouse_down(gpui::MouseButton::Left, |e, w, _| {
-                        if e.click_count == 2 {
-                            w.zoom_window()
-                        } else {
-                            w.start_window_move()
-                        }
-                    })
-                    .on_mouse_down(gpui::MouseButton::Right, |e, w, _| {
-                        w.show_window_menu(e.position)
-                    })
-                }),
-        )
-        .child(drag_spacer(client))
-        .when(client, |d| {
-            d.when(controls.minimize, |d| {
-                d.child(
-                    icon_button("minimize", Icon::Minimize, "Minimize", false)
-                        .on_click(|_, w, _| w.minimize_window()),
-                )
-            })
-            .when(controls.maximize, |d| {
-                d.child(
-                    icon_button(
-                        "maximize",
-                        if maximized {
-                            Icon::Restore
-                        } else {
-                            Icon::Maximize
-                        },
-                        "Maximize or restore",
-                        false,
-                    )
-                    .on_click(|_, w, _| w.zoom_window()),
-                )
-            })
+impl BookView {
+    fn chrome(&self, w: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        use bd_gui::{Icon, drag_spacer, icon_button, icon_view, titlebar_shell};
+        let client = matches!(w.window_decorations(), gpui::Decorations::Client { .. });
+        titlebar_shell()
             .child(
-                icon_button("close-window", Icon::Close, "Close", false)
-                    .on_click(|_, w, _| w.remove_window()),
+                row()
+                    .gap_2()
+                    .h_full()
+                    .px_2()
+                    .child(icon_view(Icon::Review, 18., Role::Accent))
+                    .child("Activity")
+                    .when(client, |d| {
+                        d.on_mouse_down(gpui::MouseButton::Left, |e, w, _| {
+                            if e.click_count == 2 {
+                                w.zoom_window()
+                            } else {
+                                w.start_window_move()
+                            }
+                        })
+                        .on_mouse_down(gpui::MouseButton::Right, |e, w, _| {
+                            w.show_window_menu(e.position)
+                        })
+                    }),
             )
-        })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(90.))
+                    .max_w(px(360.))
+                    .child(self.search.clone()),
+            )
+            .child(drag_spacer(client))
+            .child(
+                icon_button("activity-menu", Icon::Menu, "More actions", self.menu_open).on_click(
+                    cx.listener(|v, _, _, cx| {
+                        v.menu_open = !v.menu_open;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(bd_gui::header_window_buttons(w, |_, w, _| {
+                w.remove_window()
+            }))
+    }
+
+    fn menu(
+        &self,
+        w: &Window,
+        can_write: ActionAvailability,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        bd_gui::card()
+            .id("activity-actions")
+            .absolute()
+            .right(bd_gui::header_menu_right(w))
+            .top(px(bd_gui::HEADER_HEIGHT + 1.))
+            .w(px(250.))
+            .occlude()
+            .shadow_lg()
+            .p_2()
+            .child(
+                col()
+                    .gap_1()
+                    .child(action_button(
+                        "pause",
+                        if self.book.paused() {
+                            "Resume recording"
+                        } else {
+                            "Pause recording"
+                        },
+                        ButtonVariant::Ghost,
+                        can_write,
+                        cx.listener(|v, _, _, cx| {
+                            v.menu_open = false;
+                            v.apply(false, cx);
+                        }),
+                    ))
+                    .child(action_button(
+                        "clear",
+                        "Clear history",
+                        ButtonVariant::Ghost,
+                        can_write,
+                        cx.listener(|v, _, _, cx| {
+                            v.menu_open = false;
+                            v.confirm_clear = true;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(bd_gui::divider_h())
+                    .child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .text_color(color(Role::Muted))
+                            .text_size(px(12.))
+                            .child("Activity stays on this computer for up to 30 days."),
+                    ),
+            )
+    }
 }
+
 impl gpui::Render for BookView {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.search.read(cx).text().to_lowercase();
@@ -295,8 +344,7 @@ impl gpui::Render for BookView {
                     .id(("activity-entry", index))
                     .p_2()
                     .gap_3()
-                    .bg(color(Role::Panel))
-                    .rounded_md()
+                    .rounded_lg()
                     .child(
                         div()
                             .w(px(72.))
@@ -325,47 +373,24 @@ impl gpui::Render for BookView {
             .min_h(px(0.))
             .p_4()
             .gap_3()
-            .child(
-                row()
-                    .justify_between()
-                    .child(div().text_size(px(26.)).child("Your activity"))
-                    .child(
-                        row()
-                            .gap_2()
-                            .child(action_button(
-                                "pause",
-                                if self.book.paused() {
-                                    "Resume recording"
-                                } else {
-                                    "Pause recording"
-                                },
-                                ButtonVariant::Secondary,
-                                can_write,
-                                cx.listener(|v, _, _, cx| v.apply(false, cx)),
-                            ))
-                            .child(action_button(
-                                "clear",
-                                "Clear history",
-                                ButtonVariant::Secondary,
-                                can_write,
-                                cx.listener(|v, _, _, cx| {
-                                    v.confirm_clear = true;
-                                    cx.notify()
-                                }),
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(color(Role::Muted))
-                    .child(if self.book.paused() {
-                        "Recording paused"
-                    } else {
-                        "A private record of your desktop activity"
-                    }),
-            )
-            .child(self.search.clone())
+            .when(self.book.paused(), |d| {
+                d.child(
+                    row()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_color(color(Role::Muted))
+                                .child("Recording paused"),
+                        )
+                        .child(action_button(
+                            "resume",
+                            "Resume",
+                            ButtonVariant::Ghost,
+                            can_write,
+                            cx.listener(|v, _, _, cx| v.apply(false, cx)),
+                        )),
+                )
+            })
             .when(self.confirm_clear, |d| {
                 d.child(
                     bd_gui::card().p_3().child(
@@ -397,25 +422,23 @@ impl gpui::Render for BookView {
                 )
             })
             .child(timeline)
-            .child(
-                row()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(Role::Muted))
-                            .child("Keeps the last 30 days on this computer"),
-                    )
-                    .when(count > shown, |d| {
-                        d.child(format!("Showing {shown} of {count} entries"))
-                    })
-                    .when(self.book.omitted() > 0, |d| {
-                        d.child(format!(
-                            "{} older observations removed",
-                            self.book.omitted()
-                        ))
-                    }),
-            )
+            .when(count > shown || self.book.omitted() > 0, |d| {
+                d.child(
+                    row()
+                        .gap_3()
+                        .text_size(px(12.))
+                        .text_color(color(Role::Muted))
+                        .when(count > shown, |d| {
+                            d.child(format!("Showing {shown} of {count} entries"))
+                        })
+                        .when(self.book.omitted() > 0, |d| {
+                            d.child(format!(
+                                "{} older observations removed",
+                                self.book.omitted()
+                            ))
+                        }),
+                )
+            })
             .when(!self.notice.is_empty(), |d| d.child(self.notice.clone()));
         keyboard_group(div().relative())
             .size_full()
@@ -423,8 +446,33 @@ impl gpui::Render for BookView {
             .flex_col()
             .bg(bd_gui::canvas_bg())
             .text_color(color(Role::Body))
-            .child(chrome(w))
-            .child(bd_gui::divider_h())
+            .on_key_down(cx.listener(|v, e: &gpui::KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" {
+                    v.menu_open = false;
+                    v.confirm_clear = false;
+                    cx.notify();
+                }
+            }))
+            .child(self.chrome(w, cx))
+            .when(self.menu_open, |d| {
+                d.child(gpui::deferred(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(bd_gui::HEADER_HEIGHT + 1.))
+                        .bottom_0()
+                        .occlude()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|v, _, _, cx| {
+                                v.menu_open = false;
+                                cx.notify();
+                            }),
+                        ),
+                ))
+                .child(gpui::deferred(self.menu(w, can_write, cx)).with_priority(1))
+            })
             .child(body)
             .children(bd_gui::resize_grips(w))
     }

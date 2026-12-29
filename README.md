@@ -339,7 +339,7 @@ window disappearing does not establish why it closed.
 
 The book groups repeated events, keeps 30 days / up to 2048 compact rows,
 and identifies omitted activity. Pause recording or explicitly Clear history
-from its own window. It uses `$XDG_STATE_HOME/baby-dragon/activity-book`
+from the hamburger menu. It uses `$XDG_STATE_HOME/baby-dragon/activity-book`
 (default `~/.local/state/baby-dragon/activity-book`). The explicit
 `bd-desktop --activity-context` command emits a bounded structured local
 projection, with no raw boot ID or automatic external transfer. No model

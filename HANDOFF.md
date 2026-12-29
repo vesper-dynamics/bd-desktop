@@ -114,3 +114,12 @@ actual timeline test covers app open/close and workspace changes, title
 exclusion, bounded context, pause and explicit clear; a private D-Bus test
 exercises selected service failure and recovery. Live service effects,
 full per-activity context restoration, updates and real hardware remain open.
+
+## Quiet Activity view
+Search and window controls now share the single draggable header. Pause and
+clear are in its anchored hamburger menu, with recording-paused state and
+Resume visible when relevant. Clear still requires a separate explicit review.
+Repeated row backgrounds and permanent help text are removed; retention is
+explained in the menu, with truncation/errors still visible. Strict desktop
+checks and actual private Wayland activity feed, menu/pause/review/clear
+interaction passed. No host activity or settings were accessed.
