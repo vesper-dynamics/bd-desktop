@@ -199,11 +199,11 @@ impl LauncherView {
             return;
         }
         if let Some(preview) = self.state.take_launch() {
-            let result = if preview.id == super::panel::settings_launch::DESKTOP_ID
-                && let Some(panel) = &self.panel
-            {
+            let result = if let Some(panel) = &self.panel {
                 panel
-                    .update(cx, |panel, _| panel.launch_settings(&preview.command))
+                    .update(cx, |panel, _| {
+                        panel.launch_app(&preview.id, &preview.command)
+                    })
                     .unwrap_or_else(|_| Err(std::io::Error::other("Desktop shell unavailable")))
             } else {
                 preview.command.launch()

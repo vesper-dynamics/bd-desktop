@@ -592,6 +592,16 @@ impl Panel {
         }
     }
 
+    pub(super) fn launch_app(&mut self, id: &str, spec: &LaunchSpec) -> std::io::Result<()> {
+        if id == settings_launch::DESKTOP_ID {
+            return self.launch_settings(spec);
+        }
+        let (pid, _running) = spec.launch_tracked()?;
+        if let Some(control) = &self.control {
+            control.focus_launch(pid);
+        }
+        Ok(())
+    }
     pub(super) fn launch_settings(&mut self, spec: &LaunchSpec) -> std::io::Result<()> {
         let tasks = self
             .tasks

@@ -39,7 +39,7 @@ impl LaunchSpec {
     }
 
     /// Launch and retain a lightweight lifetime marker, including before a window maps.
-    pub(crate) fn launch_tracked(&self) -> std::io::Result<Arc<AtomicBool>> {
+    pub(crate) fn launch_tracked(&self) -> std::io::Result<(u32, Arc<AtomicBool>)> {
         let mut command = Command::new(&self.program);
         command
             .args(&self.args)
@@ -50,13 +50,14 @@ impl LaunchSpec {
             command.current_dir(cwd);
         }
         let mut child = command.spawn()?;
+        let pid = child.id();
         let running = Arc::new(AtomicBool::new(true));
         let marker = running.clone();
         std::thread::spawn(move || {
             let _ = child.wait();
             marker.store(false, Ordering::Release);
         });
-        Ok(running)
+        Ok((pid, running))
     }
 }
 

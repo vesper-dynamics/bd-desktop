@@ -14,6 +14,9 @@ if [[ "${1:-}" != --isolated ]]; then
     cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture --example appearance-fixture
     (cd ../bd-settings && CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-settings)
     comp="$root/../bd-compositor/target/debug/bd-compositor"
+    if [[ "$mode" == --split* ]]; then
+        (cd ../bd-ember && cargo build --locked --bin bd-ember)
+    fi
     test -x "$comp"
     mkdir -p "$root/target"
     logs=$(mktemp -d "$root/target/daily-driver-smoke.XXXXXX")
@@ -209,7 +212,11 @@ trap cleanup EXIT
 kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1440 --height 900 >"$TMPROOT/host.log" 2>&1 & host=$!
 for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-host" ]] && break; kill -0 "$host"; sleep .1; done
 test -S "$XDG_RUNTIME_DIR/bd-host"
-WAYLAND_DISPLAY=bd-host "$COMP" --nested --screencopy on --media-keys on \
+terminal=()
+if [[ "$GALLERY_MODE" == --split* ]]; then
+    terminal=(--terminal-program "$EMBER" --terminal-arg -- --terminal-arg /usr/bin/sh --terminal-arg -c --terminal-arg 'read -r token; printf "%s" "$token" > "$HOME/terminal-focus-marker"; sleep 30')
+fi
+WAYLAND_DISPLAY=bd-host "$COMP" --nested --screencopy on --media-keys on "${terminal[@]}" \
     --shell-program "$DESKTOP" \
     --shell-arg --panel \
     --shell-arg --panel-default-edge --shell-arg bottom \
@@ -231,5 +238,6 @@ env -i PATH="$tmp/bin:/usr/bin:/bin" HOME="$tmp/home" USER=fixture XDG_RUNTIME_D
     LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="kwin_scripting.debug=true" \
     ROOT="$root" TMPROOT="$tmp" LOGS="$logs" GALLERY_MODE="$mode" BD_DAILY_SMOKE=private BD_OVERVIEW_SMOKE=private \
     COMP="$comp" DESKTOP="$target/debug/bd-desktop" SETTINGS="$target/debug/bd-settings" \
+    EMBER="$root/../bd-ember/target/debug/bd-ember" \
     INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" \
     timeout -k 2s 90s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"

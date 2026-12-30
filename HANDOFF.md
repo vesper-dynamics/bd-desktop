@@ -170,3 +170,12 @@ notification/calendar behavior unchanged. The same rule applies to other
 contextual surfaces: animate content and geometry together, never swap a
 full-size control into an occupied slot before space exists. Native frame
 pacing and the user's perception still require another physical run.
+
+## Native app launch focus
+Every panel-originated explicit launch requests a short process-bound focus
+grant from the private compositor control channel. Settings' duplicate-start
+guard renews the grant for the already-starting process rather than launching
+another. Real private Split smoke verified Settings initial focus/reuse,
+actual Ember typing without click, and existing calendar and notification
+behavior. Ordinary standalone preview and non-cooperating launches remain
+unchanged.

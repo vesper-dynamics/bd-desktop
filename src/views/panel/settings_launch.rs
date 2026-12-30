@@ -14,7 +14,7 @@ const APP_ID: &str = "org.babydragon.settings";
 
 #[derive(Default)]
 pub(super) struct SettingsLaunch {
-    running: Option<Arc<AtomicBool>>,
+    running: Option<(u32, Arc<AtomicBool>)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -35,7 +35,7 @@ impl SettingsLaunch {
         } else if self
             .running
             .as_ref()
-            .is_some_and(|r| r.load(Ordering::Acquire))
+            .is_some_and(|(_, r)| r.load(Ordering::Acquire))
         {
             Intent::Starting
         } else {
@@ -55,8 +55,20 @@ impl SettingsLaunch {
                     return Err(std::io::Error::other("Window control unavailable"));
                 }
             }
-            Intent::Starting => {}
-            Intent::Launch => self.running = Some(spec.launch_tracked()?),
+            Intent::Starting => {
+                if let Some((pid, _)) = &self.running
+                    && let Some(control) = control
+                {
+                    control.focus_launch(*pid);
+                }
+            }
+            Intent::Launch => {
+                let (pid, running) = spec.launch_tracked()?;
+                self.running = Some((pid, running));
+                if let Some(control) = control {
+                    control.focus_launch(pid);
+                }
+            }
         }
         Ok(())
     }
@@ -73,7 +85,7 @@ mod tests {
         let mut tasks = TaskSnapshot::default();
         assert_eq!(state.intent(&tasks), Intent::Launch);
         let running = Arc::new(AtomicBool::new(true));
-        state.running = Some(running.clone());
+        state.running = Some((42, running.clone()));
         assert_eq!(state.intent(&tasks), Intent::Starting);
         tasks.tasks.push(LiveTask {
             identifier: "settings-1".into(),

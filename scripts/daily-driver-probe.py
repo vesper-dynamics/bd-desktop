@@ -219,6 +219,18 @@ if split:
     opened = wait(lambda: snapshot()["windows"], "Settings mapped")
     assert len(opened) == 1, opened
     settings_id = opened[0]["id"]
+    wait(lambda: snapshot()["windows"][0]["active"], "new Settings window focused")
+    # Launch terminal from the real shortcut while Settings is focused.
+    # No pointer click in the terminal: key events must reach the initial PTY.
+    key("terminal")
+    terminal = wait(lambda: next((w for w in snapshot()["windows"] if w["id"] != settings_id and w["active"]), None), "new terminal focused")
+    key("files")
+    key("enter")
+    wait(lambda: (root / "home/terminal-focus-marker").exists(), "PTY received typing without click")
+    assert (root / "home/terminal-focus-marker").read_text() == "files"
+    control({"kind": "close", "id": terminal["id"]})
+    wait(lambda: len(snapshot()["windows"]) == 1, "terminal closed")
+    print("PASS newly launched terminal received actual typing without click", flush=True)
     click(1243, 26)
     click(712, panel_y)
     time.sleep(.6)

@@ -23,6 +23,13 @@ pub enum Action {
         /// Foreign-toplevel identifier.
         id: String,
     },
+    /// Focus the first mapped window of an explicitly spawned process.
+    LaunchFocus {
+        /// Actual process ID from Child::id.
+        pid: u32,
+        /// Workspace on which the user launched it.
+        workspace: usize,
+    },
     /// Minimize this stable window ID.
     Minimize {
         /// Foreign-toplevel identifier.
@@ -269,6 +276,15 @@ impl ShellControl {
     }
     pub(crate) fn take_overview_event(&self) -> bool {
         std::mem::take(&mut *self.overview_event.lock().unwrap())
+    }
+    pub(crate) fn focus_launch(&self, pid: u32) {
+        let state = self.snapshot();
+        if state.ok {
+            let _ = self.send(Action::LaunchFocus {
+                pid,
+                workspace: state.workspace,
+            });
+        }
     }
     /// Enqueue a deliberately selected action; never retry a full queue.
     pub fn send(&self, action: Action) -> bool {
