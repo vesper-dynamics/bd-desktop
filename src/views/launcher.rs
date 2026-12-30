@@ -90,6 +90,10 @@ impl LauncherView {
         self.panel_origin = Some(bottom);
         self
     }
+    pub(super) fn with_pinned(mut self, pinned: Vec<String>) -> Self {
+        self.state.set_pinned(pinned);
+        self
+    }
     pub(super) fn new_pinned(
         app: crate::catalog::Application,
         window: &mut Window,
@@ -129,6 +133,18 @@ impl LauncherView {
                         .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
                 }
             }
+            "home" | "end" if self.search.read(cx).focus_handle(cx).is_focused(window) => {
+                if let Some(row) = self.state.select_edge(keys.key == "home") {
+                    self.scroll
+                        .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+                }
+            }
+            "pageup" | "pagedown" if self.search.read(cx).focus_handle(cx).is_focused(window) => {
+                if let Some(row) = self.state.navigate_page(keys.key == "pagedown", 6) {
+                    self.scroll
+                        .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+                }
+            }
             "enter" if self.search.read(cx).focus_handle(cx).is_focused(window) => {
                 if !event.is_held && self.state.enter(self.single_enter) {
                     self.launch(cx);
@@ -137,6 +153,9 @@ impl LauncherView {
             "escape" if !event.is_held => {
                 if self.state.pending.is_some() {
                     self.state.pending = None;
+                } else if self.state.category.is_some() {
+                    self.state.set_category(None);
+                    self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
                 } else {
                     window.remove_window();
                 }
@@ -180,6 +199,8 @@ fn resolve_icons(
 impl gpui::Render for LauncherView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let host = cx.entity();
+        let categories = self.state.available_categories();
+        let visible_count = self.state.visible.len();
         let content = keyboard_group(div())
             .on_key_down(cx.listener(Self::key))
             .size_full()
@@ -191,7 +212,30 @@ impl gpui::Render for LauncherView {
             .text_color(color(Role::Body))
             .child(
                 row()
-                    .child(div().flex_1().text_size(px(18.)).child("Apps"))
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_baseline()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(px(18.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("Apps"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(color(Role::Muted))
+                                    .child(format!(
+                                        "{visible_count} {}",
+                                        if visible_count == 1 { "app" } else { "apps" }
+                                    )),
+                            ),
+                    )
                     .child(action_button(
                         "close-launcher",
                         "Close",
@@ -201,6 +245,41 @@ impl gpui::Render for LauncherView {
                     )),
             )
             .child(self.search.clone())
+            .when(!categories.is_empty(), |view| {
+                let mut tabs = row().gap_1().flex_wrap().child(action_button(
+                    "cat-all",
+                    "All",
+                    if self.state.category.is_none() {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Ghost
+                    },
+                    ActionAvailability::Ready,
+                    cx.listener(|v, _, _, cx| {
+                        v.state.set_category(None);
+                        v.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                        cx.notify();
+                    }),
+                ));
+                for (i, cat) in categories.iter().copied().enumerate() {
+                    tabs = tabs.child(div().id(("cat-tab", i)).child(action_button(
+                        "cat",
+                        cat.label(),
+                        if self.state.category == Some(cat) {
+                            ButtonVariant::Primary
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        ActionAvailability::Ready,
+                        cx.listener(move |v, _, _, cx| {
+                            v.state.set_category(Some(cat));
+                            v.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                            cx.notify();
+                        }),
+                    )));
+                }
+                view.child(tabs)
+            })
             .when_some(self.state.error.as_ref(), |view, error| {
                 view.child(banner(error.clone(), Role::Error))
             })
@@ -215,7 +294,10 @@ impl gpui::Render for LauncherView {
                                 .map(|row_index| {
                                     let index = view.state.visible[row_index];
                                     let app = &view.state.catalog.applications[index];
+                                    let is_pinned = view.state.pinned.contains(&app.id);
                                     let clicked = host.clone();
+                                    let row_click = host.clone();
+                                    let launchable = app.launch.is_ok();
                                     div()
                                         .id(("application-row", index))
                                         // UniformList lays items out as individual roots;
@@ -223,14 +305,25 @@ impl gpui::Render for LauncherView {
                                         // each row at its own intrinsic content width.
                                         .w_full()
                                         .h(px(42.))
+                                        .rounded_md()
                                         .when(view.state.selected == Some(row_index), |d| {
                                             d.bg(color(Role::Raised))
                                         })
+                                        .hover(|d| d.bg(color(Role::Hover)))
                                         .px_2()
                                         .flex()
                                         .items_center()
                                         .justify_between()
                                         .gap_2()
+                                        .on_click(move |event, _, cx| {
+                                            row_click.update(cx, |view, cx| {
+                                                view.state.selected = Some(row_index);
+                                                if event.click_count() >= 2 && launchable {
+                                                    view.state.preview(index);
+                                                }
+                                                cx.notify();
+                                            });
+                                        })
                                         .child(
                                             div()
                                                 .w(px(24.))
@@ -263,14 +356,40 @@ impl gpui::Render for LauncherView {
                                                 .overflow_hidden()
                                                 .flex()
                                                 .flex_col()
-                                                .child(div().truncate().child(SharedString::from(
-                                                    match &app.launch {
-                                                        Ok(_) => app.name.clone(),
-                                                        Err(reason) => {
-                                                            format!("{} · {reason}", app.name)
-                                                        }
-                                                    },
-                                                )))
+                                                .child(
+                                                    row()
+                                                        .gap_1()
+                                                        .items_center()
+                                                        .child(
+                                                            div()
+                                                                .truncate()
+                                                                .font_weight(
+                                                                    gpui::FontWeight::MEDIUM,
+                                                                )
+                                                                .child(SharedString::from(
+                                                                    match &app.launch {
+                                                                        Ok(_) => app.name.clone(),
+                                                                        Err(reason) => {
+                                                                            format!(
+                                                                                "{} · {reason}",
+                                                                                app.name
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                )),
+                                                        )
+                                                        .when(is_pinned, |r| {
+                                                            r.child(
+                                                                div()
+                                                                    .px_1()
+                                                                    .rounded_sm()
+                                                                    .bg(color(Role::Focus))
+                                                                    .text_size(px(10.))
+                                                                    .text_color(color(Role::Accent))
+                                                                    .child("Pinned"),
+                                                            )
+                                                        }),
+                                                )
                                                 .when(
                                                     !app.generic_name.is_empty()
                                                         || !app.comment.is_empty(),
@@ -295,7 +414,7 @@ impl gpui::Render for LauncherView {
                                             "preview",
                                             "Preview",
                                             ButtonVariant::Secondary,
-                                            if app.launch.is_ok() {
+                                            if launchable {
                                                 ActionAvailability::Ready
                                             } else {
                                                 ActionAvailability::Disabled

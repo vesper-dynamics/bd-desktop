@@ -15,7 +15,15 @@ A stable profile is separate from activity history. Cooperating services provide
 
 `live_tasks` is an optional bounded foreign-toplevel reader with a cancelable private socket thread, committed snapshots and no control requests. `catalog/icons` builds a bounded local icon search path once; `catalog/terminal` wraps only configured terminal entries using literal argv. Launcher navigation changes selection but cannot execute; explicit Enter/Launch consumes its frozen preview.
 
-`shell_control` joins stable foreign-toplevel IDs with compositor snapshots and sends explicit typed task/workspace actions once over the opt-in private channel. No token is printed or inherited by launched applications. Without the compositor-provided capability the task list stays read-only.
+`shell_control` joins stable foreign-toplevel IDs with compositor snapshots and sends explicit typed task/workspace actions (`activate`, `minimize`, `close`, `move_window`, `set_tiling`, `workspace`, `show_desktop`) once over the opt-in private channel. No token is printed or inherited by launched applications. Without the compositor-provided capability the task list stays read-only.
+
+## Daily-driver taskbar and shell surfaces
+
+- `taskbar`: pure unified identity and grouping model merging `panel_layout::Layout::pins`, catalog Desktop Entry metadata, live `ext_foreign_toplevel_list_v1` handles, and compositor `ControlSnapshot` states into shared `TaskEntry` slots without side effects.
+- `views/task_menu`: metadata-only hover tooltips (`TaskTooltip`) and anchored right-click context menu / grouped window picker (`TaskMenu`) routing focus, minimize, close, workspace moves, pin/unpin, and reorder actions cleanly.
+- Auto-hide: optional `Layout::auto_hide` releases the 44 px exclusive zone, collapses the layer-shell panel to a 3 px screen-edge sensor when inactive or when `ControlSnapshot::fullscreen_active` is true, and reveals on compositor-reported `pointer_on_panel` edge hover or any open popover.
+- Start menu (`state` + `views/launcher`): pure category classification (`Pinned`, `System`, `Development`, `Graphics`, `Media`, `Network`, `Office`, `Utilities`), field-aware `bd-search` ranking, and Home/End/PageUp/PageDown/arrow keyboard navigation without implicit execution.
+- Notifications & quick settings: session-only unread tracking, per-app grouping, group/all dismissal, Do Not Disturb toast suppression, and cohesive quick settings exposing only actions backed by real opt-in services.
 
 ## Passive appearance and feedback
 

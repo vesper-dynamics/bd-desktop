@@ -10,6 +10,7 @@ mod panel_layout;
 mod services;
 pub mod shell_control;
 pub mod state;
+mod taskbar;
 #[cfg(test)]
 mod test_bus;
 pub mod views;

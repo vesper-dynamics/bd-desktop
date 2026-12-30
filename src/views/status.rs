@@ -1,9 +1,13 @@
-//! Read-only host status and explicitly enabled shared audio controls.
+//! Cohesive quick settings: read-only host status, explicitly enabled shared audio
+//! controls, and live session quick toggles backed by real services only.
 use super::popover::Origin;
-use crate::services::status::{Audio, AudioAction, Handle};
+use crate::{
+    notifications::{Action as NoticeAction, Handle as NoticeHandle},
+    services::status::{Audio, AudioAction, Handle},
+};
 use bd_gui::{
-    ActionAvailability, ButtonVariant, Role, action_button, col, color, keyboard_group,
-    progress_bar, row, section_label,
+    ActionAvailability, ButtonVariant, Icon, Role, action_button, card, col, color, icon_view,
+    keyboard_group, progress_bar, row, section_label,
 };
 use gpui::{
     Bounds, Context, MouseButton, Pixels, Window, WindowHandle, canvas, div, prelude::*, px,
@@ -12,6 +16,7 @@ use std::{cell::Cell, rc::Rc};
 
 pub(super) struct StatusView {
     service: Handle,
+    notifications: Option<NoticeHandle>,
     panel_origin: Option<bool>,
     track: Rc<Cell<Bounds<Pixels>>>,
     armed: Option<Audio>,
@@ -20,6 +25,7 @@ impl StatusView {
     pub(super) fn fixture() -> Self {
         Self {
             service: Handle::fixture(),
+            notifications: None,
             panel_origin: None,
             track: Default::default(),
             armed: None,
@@ -36,15 +42,26 @@ impl StatusView {
 impl gpui::Render for StatusView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = self.service.snapshot();
+        let network_text = s.network.unwrap_or("Unavailable");
+        let power_text = match (s.on_battery, s.battery) {
+            (Some(true), Some(p)) => format!("Battery · {p}%"),
+            (Some(false), Some(p)) => format!("AC power · {p}%"),
+            (Some(false), None) => "AC power".into(),
+            (Some(true), None) => "Battery".into(),
+            _ => "Unavailable".into(),
+        };
+
         let mut root = keyboard_group(col())
             .size_full()
             .p_3()
+            .gap_2()
             .bg(bd_gui::canvas_bg())
             .text_color(color(Role::Body))
             .child(
                 row()
                     .justify_between()
-                    .child(section_label("System status"))
+                    .items_center()
+                    .child(section_label("Quick settings"))
                     .child(action_button(
                         "close-status",
                         "Close",
@@ -53,18 +70,88 @@ impl gpui::Render for StatusView {
                         |_, w, _| w.remove_window(),
                     )),
             )
-            .child(format!("Network · {}", s.network.unwrap_or("Unavailable")))
-            .child(format!(
-                "Power · {}",
-                match (s.on_battery, s.battery) {
-                    (Some(true), Some(p)) => format!("Battery {p}%"),
-                    (Some(false), Some(p)) => format!("AC · {p}%"),
-                    (Some(false), None) => "AC power".into(),
-                    (Some(true), None) => "Battery".into(),
-                    _ => "Unavailable".into(),
-                }
-            ))
-            .child(section_label("Sound"));
+            // Cohesive status cards for network and power (read-only observations).
+            .child(
+                row()
+                    .gap_2()
+                    .items_stretch()
+                    .child(
+                        card()
+                            .flex_1()
+                            .p_2()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                row()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(icon_view(Icon::Network, 15., Role::Accent))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .child("Network"),
+                                    ),
+                            )
+                            .child(div().text_size(px(12.)).child(network_text))
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(color(Role::Muted))
+                                    .child("Read-only"),
+                            ),
+                    )
+                    .child(
+                        card()
+                            .flex_1()
+                            .p_2()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("Power"),
+                            )
+                            .child(div().text_size(px(12.)).child(power_text))
+                            .when_some(s.battery, |d, pct| {
+                                d.child(progress_bar(f32::from(pct) / 100., Role::Accent))
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(color(Role::Muted))
+                                    .child("Read-only"),
+                            ),
+                    ),
+            );
+
+        // Real-functionality session quick toggles (only shown when the service is active).
+        if let Some(notifications) = self.notifications.clone() {
+            let dnd = notifications.snapshot().dnd;
+            root = root.child(row().gap_2().child(action_button(
+                "quick-dnd",
+                if dnd {
+                    "Do Not Disturb: On"
+                } else {
+                    "Do Not Disturb: Off"
+                },
+                if dnd {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                },
+                ActionAvailability::Ready,
+                move |_, _, _| {
+                    notifications.send(NoticeAction::SetDnd(!dnd));
+                },
+            )));
+        }
+
+        // Sound section: interactive when --audio-controls is enabled, read-only otherwise.
+        let mut sound_card = card().p_2().flex().flex_col().gap_2();
         if let Some(audio) = s.audio {
             let capture = self.track.clone();
             let enabled = self.service.controls() && audio.sink.is_some();
@@ -73,12 +160,41 @@ impl gpui::Render for StatusView {
             } else {
                 ActionAvailability::Disabled
             };
-            root = root
-                .child(format!(
-                    "Default output · {}%{}",
-                    audio.volume,
-                    if audio.muted { " · Muted" } else { "" }
-                ))
+            sound_card = sound_card
+                .child(
+                    row()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            row()
+                                .gap_1()
+                                .items_center()
+                                .child(icon_view(
+                                    if audio.muted {
+                                        Icon::SpeakerMuted
+                                    } else {
+                                        Icon::Speaker
+                                    },
+                                    15.,
+                                    if audio.muted {
+                                        Role::Muted
+                                    } else {
+                                        Role::Accent
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child("Sound"),
+                                ),
+                        )
+                        .child(div().text_size(px(12.)).child(format!(
+                            "{}%{}",
+                            audio.volume,
+                            if audio.muted { " · Muted" } else { "" }
+                        ))),
+                )
                 .child(
                     div()
                         .id("volume-track")
@@ -132,6 +248,7 @@ impl gpui::Render for StatusView {
                 )
                 .child(
                     row()
+                        .gap_1()
                         .child(action_button(
                             "down",
                             "− 5",
@@ -163,23 +280,27 @@ impl gpui::Render for StatusView {
                             }),
                         )),
                 )
-                .child(div().text_color(color(Role::Muted)).child(if enabled {
-                    "Volume changes also affect your existing desktop."
-                } else if self.service.controls() {
-                    "Audio output is unavailable; controls disabled."
-                } else {
-                    "Volume controls are disabled in this preview."
-                }));
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(color(Role::Muted))
+                        .child(if enabled {
+                            "Volume changes affect the shared default audio sink."
+                        } else if self.service.controls() {
+                            "Audio output is unavailable; controls disabled."
+                        } else {
+                            "Read-only audio status (enable --audio-controls to adjust)."
+                        }),
+                );
         } else {
-            root = root.child("Sound status unavailable");
+            sound_card = sound_card
+                .child(section_label("Sound"))
+                .child("Sound status unavailable");
         }
+
         let content = root
-            .when(!s.notice.is_empty(), |d| d.child(s.notice))
-            .child(
-                div()
-                    .text_color(color(Role::Muted))
-                    .child("Power and network settings are unavailable in this session."),
-            );
+            .child(sound_card)
+            .when(!s.notice.is_empty(), |d| d.child(s.notice));
         super::popover::reveal(content, self.panel_origin, true)
     }
 }
@@ -189,6 +310,9 @@ pub(super) struct StatusSurface {
     opening: bool,
 }
 impl StatusSurface {
+    pub(super) fn is_open(&self) -> bool {
+        self.handle.is_some() || self.opening
+    }
     pub(super) fn refresh(&mut self, cx: &mut Context<super::panel::Panel>) {
         if let Some(h) = self.handle.take()
             && h.update(cx, |_, _, cx| cx.notify()).is_ok()
@@ -199,6 +323,7 @@ impl StatusSurface {
     pub(super) fn open(
         &mut self,
         service: &Handle,
+        notifications: Option<NoticeHandle>,
         origin: Origin,
         cx: &mut Context<super::panel::Panel>,
     ) {
@@ -210,12 +335,14 @@ impl StatusSurface {
         {
             return;
         }
-        let options = origin.options("org.babydragon.status", 410., 330.);
+        let height = if notifications.is_some() { 385. } else { 340. };
+        let options = origin.options("org.babydragon.status", 420., height);
         let service = service.clone();
         self.opening = true;
         let opening = cx.open_window(options, move |_, cx| {
             cx.new(|_| StatusView {
                 service,
+                notifications,
                 panel_origin: Some(origin.bottom),
                 track: Default::default(),
                 armed: None,

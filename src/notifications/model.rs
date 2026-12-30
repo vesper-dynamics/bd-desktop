@@ -49,6 +49,8 @@ pub struct History {
 pub struct Snapshot {
     pub active: Vec<Notice>,
     pub history: Vec<History>,
+    pub unread: usize,
+    pub dnd: bool,
     pub status: String,
 }
 
@@ -68,6 +70,8 @@ pub struct State {
     revision: u64,
     active: VecDeque<Notice>,
     history: VecDeque<History>,
+    unread: usize,
+    dnd: bool,
 }
 fn plain(text: &str, limit: usize) -> String {
     text.chars()
@@ -81,8 +85,39 @@ impl State {
         Snapshot {
             active: self.active.iter().cloned().collect(),
             history: self.history.iter().cloned().collect(),
+            unread: self.unread,
+            dnd: self.dnd,
             status: String::new(),
         }
+    }
+    pub fn set_dnd(&mut self, enabled: bool) {
+        self.dnd = enabled;
+    }
+    pub fn mark_read(&mut self) {
+        self.unread = 0;
+    }
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+    }
+    pub fn dismiss_app(&mut self, app: &str) -> Vec<u32> {
+        let ids: Vec<u32> = self
+            .active
+            .iter()
+            .filter(|n| n.app == app)
+            .map(|n| n.id)
+            .collect();
+        for &id in &ids {
+            self.close(id, None, Reason::Dismissed);
+        }
+        ids
+    }
+    pub fn dismiss_all(&mut self) -> Vec<u32> {
+        let ids: Vec<u32> = self.active.iter().map(|n| n.id).collect();
+        for &id in &ids {
+            self.close(id, None, Reason::Dismissed);
+        }
+        self.unread = 0;
+        ids
     }
     pub fn insert(
         &mut self,
@@ -148,6 +183,7 @@ impl State {
             }
         };
         self.active.push_back(notice);
+        self.unread = self.unread.saturating_add(1);
         Ok((id, evicted))
     }
     pub fn close(&mut self, id: u32, revision: Option<u64>, reason: Reason) -> bool {
@@ -239,5 +275,48 @@ mod tests {
         assert!(s.snapshot().history.len() <= HISTORY);
         assert_eq!(s.expire(now + Duration::from_secs(7)).len(), ACTIVE);
         assert_eq!(s.snapshot().history.len(), HISTORY);
+    }
+    #[test]
+    fn dnd_unread_and_group_dismissal_work_cleanly() {
+        let now = Instant::now();
+        let mut s = State::default();
+        s.set_dnd(true);
+        assert!(s.snapshot().dnd);
+        s.insert(
+            Incoming {
+                app: "Mail".into(),
+                ..incoming()
+            },
+            now,
+        )
+        .unwrap();
+        s.insert(
+            Incoming {
+                app: "Mail".into(),
+                ..incoming()
+            },
+            now,
+        )
+        .unwrap();
+        s.insert(
+            Incoming {
+                app: "Chat".into(),
+                ..incoming()
+            },
+            now,
+        )
+        .unwrap();
+        assert_eq!(s.snapshot().unread, 3);
+        s.mark_read();
+        assert_eq!(s.snapshot().unread, 0);
+        let dismissed = s.dismiss_app("Mail");
+        assert_eq!(dismissed.len(), 2);
+        assert_eq!(s.snapshot().active.len(), 1);
+        assert_eq!(s.snapshot().active[0].app, "Chat");
+        assert_eq!(s.dismiss_all().len(), 1);
+        assert!(s.snapshot().active.is_empty());
+        assert_eq!(s.snapshot().history.len(), 3);
+        s.clear_history();
+        assert!(s.snapshot().history.is_empty());
     }
 }

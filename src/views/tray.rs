@@ -8,7 +8,7 @@ use bd_gui::{
 use gpui::{Context, Div, Window, WindowHandle, div, prelude::*, px};
 fn icon(entry: &Entry) -> impl IntoElement {
     if let Some(path) = &entry.icon {
-        gpui::img(path.clone()).size(px(22.)).into_any_element()
+        gpui::img(path.clone()).size(px(18.)).into_any_element()
     } else {
         div()
             .text_color(color(Role::Accent))
@@ -16,12 +16,27 @@ fn icon(entry: &Entry) -> impl IntoElement {
             .into_any_element()
     }
 }
+struct TrayTooltip(String);
+impl gpui::Render for TrayTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(color(Role::Border))
+            .bg(color(Role::Panel))
+            .text_color(color(Role::Body))
+            .child(self.0.clone())
+    }
+}
 pub(super) fn strip(handle: &Handle, cx: &mut Context<super::panel::Panel>) -> Div {
     let snapshot = handle.snapshot();
-    let mut strip = row().gap_1();
+    let mut strip = row().gap_1().items_center();
     for (i, item) in snapshot.entries.iter().take(3).enumerate() {
         let client = handle.clone();
         let id = item.id.clone();
+        let title = item.title.clone();
         strip = strip.child(
             div()
                 .id(("tray-item", i))
@@ -37,6 +52,7 @@ pub(super) fn strip(handle: &Handle, cx: &mut Context<super::panel::Panel>) -> D
                 .cursor_pointer()
                 .hover(|d| d.bg(color(Role::Hover)))
                 .focus_visible(|d| d.bg(color(Role::Focus)))
+                .tooltip(move |_, cx| cx.new(|_| TrayTooltip(title.clone())).into())
                 .child(icon(item))
                 .on_click(move |_, _, _| {
                     client.activate(id.clone());
@@ -127,6 +143,9 @@ pub(super) struct TraySurface {
     opening: bool,
 }
 impl TraySurface {
+    pub(super) fn is_open(&self) -> bool {
+        self.handle.is_some() || self.opening
+    }
     pub(super) fn refresh(&mut self, cx: &mut Context<super::panel::Panel>) {
         if let Some(h) = self.handle.take()
             && h.update(cx, |_, _, cx| cx.notify()).is_ok()

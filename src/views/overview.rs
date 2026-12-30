@@ -503,6 +503,9 @@ pub(super) struct Surface {
     window: Option<WindowHandle<View>>,
 }
 impl Surface {
+    pub(super) fn is_open(&self) -> bool {
+        self.window.is_some() || self.opening
+    }
     pub fn toggle(
         &mut self,
         control: Option<&ShellControl>,

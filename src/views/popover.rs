@@ -2,9 +2,8 @@
 //! All sizes and anchor offsets are logical pixels on the panel's output.
 use bd_gui::{DesktopRole, DesktopSurface, LogicalSize};
 use gpui::{
-    Animation, AnimationExt, App, ClickEvent, IntoElement, Styled, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, div, layer_shell::Anchor, prelude::*, px,
-    size,
+    Animation, AnimationExt, App, IntoElement, Styled, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowKind, div, layer_shell::Anchor, prelude::*, px, size,
 };
 use std::time::Duration;
 
@@ -22,11 +21,11 @@ pub(super) struct Origin {
 }
 
 impl Origin {
-    pub fn from_panel(
+    pub fn from_position(
         bottom: bool,
         reserve: bool,
         output: Option<(i32, i32)>,
-        event: &ClickEvent,
+        position: gpui::Point<gpui::Pixels>,
         window: &Window,
         cx: &App,
     ) -> Self {
@@ -51,7 +50,7 @@ impl Origin {
             reserve,
             width,
             height,
-            x: (panel_offset + f32::from(event.position().x)).clamp(0., width),
+            x: (panel_offset + f32::from(position.x)).clamp(0., width),
         }
     }
 

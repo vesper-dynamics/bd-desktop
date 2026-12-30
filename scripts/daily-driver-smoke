@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# Real isolated daily-driver verification & 1280x800 screenshot capture suite.
+# Exercises unified taskbar identity, grouping, context menu, Show Desktop,
+# auto-hide, calendar date selection, notifications + DND, start menu categories,
+# and Settings taskbar controls using only disposable private fixtures.
+set -euo pipefail
+ulimit -c 0
+cd "$(dirname "$0")/.."
+root="$PWD"
+if [[ "${1:-}" != --isolated ]]; then
+    target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
+    cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture --example appearance-fixture
+    (cd ../bd-settings && CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-settings)
+    comp="$root/../bd-compositor/target/debug/bd-compositor"
+    test -x "$comp"
+    mkdir -p "$root/target"
+    logs=$(mktemp -d "$root/target/daily-driver-smoke.XXXXXX")
+    echo "Private daily-driver smoke: $logs"
+    exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
+        set -e
+        mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
+        mkdir -m1777 /tmp/.X11-unix
+        exec "$1/scripts/daily-driver-smoke" --isolated "$2" "$3" "$4"
+    ' bash "$root" "$logs" "$target" "$comp"
+fi
+test "$$" = 1 && test "$(id -u)" = 0 && test "$(stat -f -c %T /tmp)" = tmpfs
+test ! -e /tmp/.X0-lock
+logs=$2 target=$3 comp=$4
+tmp=$(mktemp -d /tmp/bd-daily-driver-smoke.XXXXXX)
+mkdir -p "$tmp"/{home,run,config/baby-dragon,cache,data/applications,data/icons}
+chmod 700 "$tmp/run"
+
+# Copy approved Vesper Dusk wallpaper and Baby Dragon icon set into disposable tmp.
+cp "$root/../vesper-assets/wallpapers/vesper-dusk-16x9.png" "$tmp/vesper-dusk.png"
+cp -r "$root/../vesper-assets/icons/hicolor" "$tmp/data/icons/hicolor"
+
+# Stage realistic Baby Dragon Desktop Entry rows across multiple categories.
+cat >"$tmp/data/applications/org.babydragon.files.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=File Manager
+Comment=Browse folders and files
+Icon=org.babydragon.files
+Categories=System;FileManager;
+Exec=foot -a org.babydragon.files -T "Files — Home" /usr/bin/sleep 60
+ENTRY
+cat >"$tmp/data/applications/org.babydragon.edit.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=Vesper Edit
+GenericName=Text Editor
+Comment=Native source and text editing
+Icon=org.babydragon.edit
+Categories=Development;TextEditor;
+Exec=foot -a org.babydragon.edit -T "Vesper Edit — main.rs" /usr/bin/sleep 60
+ENTRY
+cat >"$tmp/data/applications/org.babydragon.notes.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=Notes
+GenericName=Markdown Notes
+Comment=Plain Markdown notes and backlinks
+Icon=org.babydragon.notes
+Categories=Office;
+Exec=foot -a org.babydragon.notes -T "Notes — Daily Plan" /usr/bin/sleep 60
+ENTRY
+cat >"$tmp/data/applications/org.babydragon.monitor.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=System Monitor
+GenericName=Resource Monitor
+Comment=CPU, memory, GPU and processes
+Icon=org.babydragon.monitor
+Categories=System;Monitor;
+Exec=foot -a org.babydragon.monitor -T "System Monitor" /usr/bin/sleep 60
+ENTRY
+cat >"$tmp/data/applications/org.babydragon.video.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=Video
+GenericName=Media Player
+Comment=Watch local movies with subtitles
+Icon=org.babydragon.video
+Categories=AudioVideo;Video;
+Exec=foot -a org.babydragon.video -T "Video" /usr/bin/sleep 60
+ENTRY
+cat >"$tmp/data/applications/org.babydragon.viewer.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=Viewer
+GenericName=Image & PDF Viewer
+Comment=Browse local images and PDF documents
+Icon=org.babydragon.viewer
+Categories=Graphics;Viewer;
+Exec=foot -a org.babydragon.viewer -T "Viewer" /usr/bin/sleep 60
+ENTRY
+cat >"$tmp/data/applications/org.babydragon.settings.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=Control Center
+GenericName=System Settings
+Comment=Appearance, taskbar and shortcuts
+Icon=org.babydragon.settings
+Categories=System;Settings;
+Exec=foot -a org.babydragon.settings -T "Control Center" /usr/bin/sleep 60
+ENTRY
+cat >"$tmp/data/applications/org.babydragon.calc.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=Calculator
+GenericName=Calculator
+Comment=Quick arithmetic and conversions
+Icon=org.babydragon.calc
+Categories=Utility;Calculator;
+Exec=foot -a org.babydragon.calc -T "Calculator" /usr/bin/sleep 60
+ENTRY
+
+# Seed saved panel layout with familiar daily-driver pins, 2 workspaces, and short date.
+cat >"$tmp/config/baby-dragon/panel.json" <<'JSON'
+{
+  "version": 1,
+  "edge": "bottom",
+  "presentation": "panel",
+  "reserve": true,
+  "applets": [
+    "applications",
+    "pins",
+    "tasks",
+    "notifications",
+    "status",
+    "tray",
+    "clock",
+    "show_desktop"
+  ],
+  "pins": [
+    "org.babydragon.files.desktop",
+    "org.babydragon.edit.desktop",
+    "org.babydragon.notes.desktop",
+    "org.babydragon.settings.desktop"
+  ],
+  "workspaces": 2,
+  "auto_hide": false,
+  "clock_24h": true,
+  "clock_date": "short"
+}
+JSON
+
+# Seed shared theme palette to Vesper Dusk.
+cat >"$tmp/config/baby-dragon/settings.json" <<'JSON'
+{
+  "palette": "vesper",
+  "icon_theme": "hicolor"
+}
+JSON
+
+# Register the disposable wallpaper through the real reviewed ThemeStore.
+TMPROOT="$tmp" XDG_CONFIG_HOME="$tmp/config" BD_APPEARANCE_SMOKE=private \
+    "$target/debug/examples/appearance-fixture" set-file "$tmp/vesper-dusk.png"
+
+trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
+cat >"$tmp/inner.sh" <<'INNER'
+#!/bin/bash
+set -euo pipefail
+ulimit -c 0
+host= comp=
+cleanup() { for p in "$comp" "$host"; do [[ -z "$p" ]] || kill -TERM "$p" 2>/dev/null || true; done; }
+trap cleanup EXIT
+kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1440 --height 900 >"$TMPROOT/host.log" 2>&1 & host=$!
+for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-host" ]] && break; kill -0 "$host"; sleep .1; done
+test -S "$XDG_RUNTIME_DIR/bd-host"
+WAYLAND_DISPLAY=bd-host "$COMP" --nested --screencopy on --media-keys on \
+    --shell-program "$DESKTOP" \
+    --shell-arg --panel \
+    --shell-arg --panel-default-edge --shell-arg bottom \
+    --shell-arg --panel-default-reserve \
+    --shell-arg --live-tasks \
+    --shell-arg --background \
+    --shell-arg --notifications \
+    --shell-arg --tray \
+    --shell-arg --system-status >"$TMPROOT/comp.log" 2>&1 & comp=$!
+for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-dragon-1" ]] && break; kill -0 "$comp"; sleep .1; done
+test -S "$XDG_RUNTIME_DIR/bd-dragon-1"
+COMPPID="$comp" python3 "$ROOT/scripts/daily-driver-probe.py"
+kill -0 "$comp"
+INNER
+env -i PATH=/usr/bin:/bin HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" \
+    XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" \
+    XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" \
+    LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="kwin_scripting.debug=true" \
+    ROOT="$root" TMPROOT="$tmp" LOGS="$logs" BD_DAILY_SMOKE=private BD_OVERVIEW_SMOKE=private \
+    COMP="$comp" DESKTOP="$target/debug/bd-desktop" SETTINGS="$target/debug/bd-settings" \
+    INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" \
+    timeout -k 2s 90s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"

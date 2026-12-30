@@ -123,3 +123,19 @@ Repeated row backgrounds and permanent help text are removed; retention is
 explained in the menu, with truncation/errors still visible. Strict desktop
 checks and actual private Wayland activity feed, menu/pause/review/clear
 interaction passed. No host activity or settings were accessed.
+
+## Daily-driver taskbar and shell upgrade
+Built incrementally on the existing `bd-desktop` and `bd-compositor` boundary:
+- Compositor control (`bd-compositor/src/control.rs`, `bd-desktop/src/shell_control.rs`): added typed `close` and per-workspace `show_desktop` actions, plus additive `show_desktop_active`, `fullscreen_active`, `pointer_on_panel`, and `outputs` snapshot metadata.
+- Unified taskbar (`src/taskbar.rs`, `src/views/task_menu.rs`, `src/views/panel.rs`): pinned apps and running windows share one taskbar entry with grouped window count badges, running/active indicators, lazy bounded icon resolution, accurate metadata-only hover tooltips, right-click context menus (focus/minimize, move to workspace 1–4, close/close all, new window review, pin/unpin, reorder), pointer drag-to-reorder, and a trailing Show Desktop strip.
+- Auto-hide, clock/date & calendar (`src/panel_layout.rs`, `src/services/calendar.rs`, `src/views/calendar.rs`, `src/views/layout_editor.rs`): optional `auto_hide` releasing exclusive space and collapsing to a 3 px edge sensor with fullscreen awareness and screen-edge hover reveal; configurable 12/24-hour clock and short/ISO date formatting; calendar popover with month/year navigation, selectable dates, relative date summary, and arrow/PageUp/PageDown/T keyboard navigation.
+- Start menu (`src/state.rs`, `src/views/launcher.rs`): dynamic category tabs (`All`, `Pinned`, `System`, `Development`, `Graphics`, `Media`, `Network`, `Office`, `Utilities`), `Pinned` badges, Home/End/PageUp/PageDown keyboard navigation, and click/double-click selection while preserving explicit launch review.
+- Tray, Notification Center & Quick Settings (`src/notifications/*`, `src/views/notifications.rs`, `src/views/tray.rs`, `src/views/status.rs`): tray tooltips and overflow popover; unread counter cleared on open, per-app notification grouping, dismiss group/all, clear history, and Do Not Disturb toast suppression; cohesive Quick Settings cards for Sound, Network, Power, and live Do Not Disturb toggle.
+
+Verified with `bd-compositor` checks (52 tests), `bd-desktop/scripts/check` (47 unit + 7 catalog tests, Clippy, rustdoc, headless checks, packaging), `bd-settings` tests (12 tests), `bd-desktop/scripts/panel-layout-smoke`, `bd-desktop/scripts/overview-smoke`, `bd-desktop/scripts/appearance-smoke`, and the new `bd-desktop/scripts/daily-driver-smoke` (exercising Start Menu, Show Desktop, Calendar, grouped Notifications, right-click taskbar context menu, `Action::Close`, Settings capture, and live auto-hide collapse/reveal, and capturing fresh 1280 × 800 PNGs).
+
+Unverified / open items recorded honestly:
+- Multi-monitor native hardware output placement (the nested compositor currently runs a single output; `outputs` metadata is plumbed for single-output and future multi-output expansion).
+- Live window thumbnail streaming (not exposed by `bd-compositor`; hover previews intentionally display accurate compositor window metadata only).
+- Physical hardware input, drag-to-reorder under physical pointer drag, and real system NetworkManager/UPower/PipeWire mutations outside the isolated synthetic/nested fixtures.
+- `baby-dragon/scripts/notification-smoke` timed out waiting for `--attention-preview` under `private-smoke-runner` due to `dmabuf import failed to mmap: Operation not permitted` in the nested virtual-KWin software-GL fixture; notification daemon, toast mapping, replacement, close, and Notification Center were verified directly via unit bus tests and `bd-desktop/scripts/daily-driver-smoke`.

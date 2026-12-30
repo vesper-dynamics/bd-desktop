@@ -14,6 +14,7 @@ impl ServicePreview {
             calendar: cx.new(|_| Calendar {
                 panel_origin: None,
                 month: jiff::civil::Date::new(2024, 2, 1).unwrap(),
+                selected: jiff::civil::Date::new(2024, 2, 14).unwrap(),
             }),
             status: cx.new(|_| StatusView::fixture()),
             media: crate::services::media::Handle::fixture(),

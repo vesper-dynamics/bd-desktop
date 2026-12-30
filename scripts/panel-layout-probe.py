@@ -147,9 +147,9 @@ except ImportError:
     pass
 else:
     for name,x,y,w,h in (
-        ("top-calendar",state["output_width"]-360-8,48,360,370),
+        ("top-calendar",state["output_width"]-360-8,48,360,390),
         ("bottom-launcher",app_x-270,state["output_height"]-48-460,540,460),
-        ("bottom-calendar",min(clock_x-180,state["output_width"]-360-8),state["output_height"]-48-370,360,370),
+        ("bottom-calendar",min(clock_x-180,state["output_width"]-360-8),state["output_height"]-48-390,360,390),
     ):
         image=Image.open(logs/(name+".png")).convert("RGB")
         assert image.getpixel((x+w//2,y)) != image.getpixel((x+w//2,y-1)), f"{name} top edge"

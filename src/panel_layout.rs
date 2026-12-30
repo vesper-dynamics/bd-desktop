@@ -20,6 +20,23 @@ pub(crate) enum Presentation {
     Panel,
     Dock,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DateFormat {
+    #[default]
+    None,
+    Short,
+    Iso,
+}
+impl DateFormat {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "Time only",
+            Self::Short => "Short date",
+            Self::Iso => "ISO date",
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Applet {
@@ -33,10 +50,11 @@ pub(crate) enum Applet {
     Tray,
     Theme,
     Clock,
+    ShowDesktop,
     Quit,
 }
 impl Applet {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Applications,
         Self::Pins,
         Self::Tasks,
@@ -45,6 +63,7 @@ impl Applet {
         Self::Status,
         Self::Tray,
         Self::Clock,
+        Self::ShowDesktop,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -58,6 +77,7 @@ impl Applet {
             Self::Tray => "System tray",
             Self::Theme => "Shared appearance",
             Self::Clock => "Clock & calendar",
+            Self::ShowDesktop => "Show desktop",
             Self::Quit => "Exit preview (legacy)",
         }
     }
@@ -76,6 +96,15 @@ pub(crate) struct Layout {
     /// Number of explicitly enabled workspace slots.
     #[serde(default = "one_workspace")]
     pub workspaces: usize,
+    /// Hide the panel automatically when inactive and reveal at the screen edge.
+    #[serde(default)]
+    pub auto_hide: bool,
+    /// Display 24-hour time (true) or 12-hour AM/PM time (false).
+    #[serde(default = "default_true")]
+    pub clock_24h: bool,
+    /// Optional date formatting shown alongside the clock.
+    #[serde(default)]
+    pub clock_date: DateFormat,
 }
 impl Layout {
     pub fn defaults(bottom: bool, reserve: bool) -> Self {
@@ -94,6 +123,9 @@ impl Layout {
                 .collect(),
             pins: Vec::new(),
             workspaces: 1,
+            auto_hide: false,
+            clock_24h: true,
+            clock_date: DateFormat::None,
         }
     }
     pub fn validate(&self) -> bool {
@@ -135,6 +167,9 @@ impl Layout {
 }
 fn one_workspace() -> usize {
     1
+}
+fn default_true() -> bool {
+    true
 }
 fn valid_pin(id: &str) -> bool {
     !id.is_empty()

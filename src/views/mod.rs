@@ -17,6 +17,7 @@ pub use service_preview::ServicePreview;
 mod osd;
 mod overview;
 mod overview_model;
+mod task_menu;
 mod tray;
 mod wallpaper;
 pub use launcher::LauncherView;

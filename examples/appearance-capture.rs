@@ -86,6 +86,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && std::env::var("BD_OVERVIEW_SMOKE").as_deref() == Ok("private"))
             || (runtime.starts_with("/tmp/bd-panel-layout-smoke.")
                 && std::env::var("BD_LAYOUT_SMOKE").as_deref() == Ok("private"))
+            || (runtime.starts_with("/tmp/bd-daily-driver-smoke.")
+                && std::env::var("BD_DAILY_SMOKE").as_deref() == Ok("private"))
     );
     let c = Connection::connect_to_env()?;
     let mut q = c.new_event_queue::<State>();

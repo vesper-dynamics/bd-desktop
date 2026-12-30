@@ -1,4 +1,5 @@
-//! GPUI notification toast and history drawer. Rendering alone cannot invoke actions.
+//! GPUI notification toast and grouped notification center with unread tracking
+//! and Do Not Disturb. Rendering alone cannot invoke actions.
 use super::popover::Origin;
 use crate::notifications::{Action, Handle, Notice};
 use bd_gui::{
@@ -30,6 +31,24 @@ impl gpui::Render for Toast {
     }
 }
 
+/// Group active notifications by application name, ordered by most recent arrival.
+fn group_by_app(active: &[Notice]) -> Vec<(String, Vec<&Notice>)> {
+    let mut groups: Vec<(String, Vec<&Notice>)> = Vec::new();
+    for notice in active.iter().rev() {
+        let app = if notice.app.is_empty() {
+            "System".to_owned()
+        } else {
+            notice.app.clone()
+        };
+        if let Some((_, list)) = groups.iter_mut().find(|(name, _)| *name == app) {
+            list.push(notice);
+        } else {
+            groups.push((app, vec![notice]));
+        }
+    }
+    groups
+}
+
 pub(super) struct HistoryView {
     bottom: bool,
     pub service: Handle,
@@ -37,62 +56,188 @@ pub(super) struct HistoryView {
 impl gpui::Render for HistoryView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.service.snapshot();
+        let dnd = snapshot.dnd;
+        let groups = group_by_app(&snapshot.active);
+        let dnd_service = self.service.clone();
+        let dismiss_all_service = self.service.clone();
+        let clear_history_service = self.service.clone();
+
+        let mut list = div()
+            .id("notification-list")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(!snapshot.status.is_empty(), |d| {
+                d.child(snapshot.status.clone())
+            })
+            .child(
+                row()
+                    .justify_between()
+                    .items_center()
+                    .child(section_label(if snapshot.active.is_empty() {
+                        "Active"
+                    } else {
+                        "Active notifications"
+                    }))
+                    .when(!snapshot.active.is_empty(), |r| {
+                        r.child(action_button(
+                            "dismiss-all",
+                            "Dismiss all",
+                            ButtonVariant::Ghost,
+                            ActionAvailability::Ready,
+                            move |_, _, _| {
+                                dismiss_all_service.send(Action::DismissAll);
+                            },
+                        ))
+                    }),
+            )
+            .when(snapshot.active.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(color(Role::Muted))
+                        .child("No active notifications"),
+                )
+            });
+
+        for (group_idx, (app, notices)) in groups.into_iter().enumerate() {
+            let group_count = notices.len();
+            let raw_app = notices[0].app.clone();
+            let group_service = self.service.clone();
+            let mut group_box = col().id(("notice-group", group_idx)).gap_1();
+            if group_count > 1 {
+                group_box = group_box.child(
+                    row()
+                        .justify_between()
+                        .items_center()
+                        .px_1()
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(color(Role::Muted))
+                                .child(format!("{app} · {group_count}")),
+                        )
+                        .child(action_button(
+                            "dismiss-group",
+                            "Dismiss group",
+                            ButtonVariant::Ghost,
+                            ActionAvailability::Ready,
+                            move |_, _, _| {
+                                group_service.send(Action::DismissApp(raw_app.clone()));
+                            },
+                        )),
+                );
+            }
+            for notice in notices {
+                group_box = group_box.child(notice_card(notice, &self.service, false));
+            }
+            list = list.child(group_box);
+        }
+
+        list = list
+            .child(
+                row()
+                    .justify_between()
+                    .items_center()
+                    .child(section_label("History · session only"))
+                    .when(!snapshot.history.is_empty(), |r| {
+                        r.child(action_button(
+                            "clear-history",
+                            "Clear history",
+                            ButtonVariant::Ghost,
+                            ActionAvailability::Ready,
+                            move |_, _, _| {
+                                clear_history_service.send(Action::ClearHistory);
+                            },
+                        ))
+                    }),
+            )
+            .when(snapshot.history.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(color(Role::Muted))
+                        .child("No notification history"),
+                )
+            })
+            .children(snapshot.history.iter().rev().map(|h| {
+                card()
+                    .p_2()
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(color(Role::Muted))
+                            .child(format!("{} · {:?}", h.notice.app, h.reason)),
+                    )
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(h.notice.summary.clone()),
+                    )
+                    .when(!h.notice.body.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(color(Role::Muted))
+                                .child(h.notice.body.clone()),
+                        )
+                    })
+            }));
+
         let content = keyboard_group(col())
             .size_full()
             .p_3()
+            .gap_2()
             .bg(bd_gui::canvas_bg())
             .text_color(color(Role::Body))
             .child(
                 row()
                     .justify_between()
-                    .child(section_label("Notifications"))
-                    .child(action_button(
-                        "close-history",
-                        "Close",
-                        ButtonVariant::Secondary,
-                        ActionAvailability::Ready,
-                        |_, w, _| w.remove_window(),
-                    )),
-            )
-            .child(
-                div()
-                    .id("notification-list")
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
+                    .items_center()
                     .gap_2()
-                    .when(!snapshot.status.is_empty(), |d| {
-                        d.child(snapshot.status.clone())
-                    })
-                    .child(section_label("Active"))
-                    .when(snapshot.active.is_empty(), |d| {
-                        d.child("No active notifications")
-                    })
-                    .children(
-                        snapshot
-                            .active
-                            .iter()
-                            .rev()
-                            .map(|n| notice_card(n, &self.service, false)),
-                    )
-                    .child(section_label("History · session only"))
-                    .when(snapshot.history.is_empty(), |d| {
-                        d.child("No notification history")
-                    })
-                    .children(snapshot.history.iter().rev().map(|h| {
-                        card()
-                            .p_2()
-                            .child(
-                                div()
-                                    .text_color(color(Role::Muted))
-                                    .child(format!("{} · {:?}", h.notice.app, h.reason)),
-                            )
-                            .child(h.notice.summary.clone())
-                            .child(h.notice.body.clone())
-                    })),
-            );
+                    .child(section_label("Notifications"))
+                    .child(
+                        row()
+                            .gap_1()
+                            .child(action_button(
+                                "toggle-dnd",
+                                if dnd { "DND on" } else { "Do Not Disturb" },
+                                if dnd {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Secondary
+                                },
+                                ActionAvailability::Ready,
+                                move |_, _, _| {
+                                    dnd_service.send(Action::SetDnd(!dnd));
+                                },
+                            ))
+                            .child(action_button(
+                                "close-history",
+                                "Close",
+                                ButtonVariant::Secondary,
+                                ActionAvailability::Ready,
+                                |_, w, _| w.remove_window(),
+                            )),
+                    ),
+            )
+            .when(dnd, |d| {
+                d.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .bg(color(Role::Raised))
+                        .text_size(px(11.))
+                        .text_color(color(Role::Muted))
+                        .child("Do Not Disturb is on. Popup banners are silenced."),
+                )
+            })
+            .child(list);
         super::popover::reveal(content, Some(self.bottom), true)
     }
 }
@@ -176,6 +321,9 @@ pub(super) struct Surfaces {
     failed_revision: Option<u64>,
 }
 impl Surfaces {
+    pub(super) fn is_history_open(&self) -> bool {
+        self.history.is_some() || self.opening_history
+    }
     pub(super) fn new(bottom_panel: bool) -> Self {
         Self {
             bottom_panel,
@@ -193,10 +341,12 @@ impl Surfaces {
         }
     }
     pub(super) fn refresh(&mut self, service: &Handle, cx: &mut Context<super::panel::Panel>) {
-        let revision = service.snapshot().active.last().map(|n| n.revision);
-        let active = revision.is_some();
+        let snapshot = service.snapshot();
+        let revision = snapshot.active.last().map(|n| n.revision);
+        // Do Not Disturb suppresses popup banners while keeping notifications in the center.
+        let show_toast = revision.is_some() && !snapshot.dnd;
         if let Some(handle) = self.toast.take() {
-            if active {
+            if show_toast {
                 if handle.update(cx, |_, _, cx| cx.notify()).is_ok() {
                     self.toast = Some(handle);
                 }
@@ -204,7 +354,10 @@ impl Surfaces {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
         }
-        if active && self.toast.is_none() && !self.opening_toast && self.failed_revision != revision
+        if show_toast
+            && self.toast.is_none()
+            && !self.opening_toast
+            && self.failed_revision != revision
         {
             let Ok(surface) = DesktopSurface::new(
                 "org.babydragon.toast",
@@ -264,6 +417,7 @@ impl Surfaces {
         {
             return;
         }
+        service.send(Action::MarkRead);
         let options = origin.options("org.babydragon.notifications", 460., 560.);
         let service = service.clone();
         self.opening_history = true;

@@ -7,6 +7,9 @@ fn main() {
     assert!(
         root.to_string_lossy()
             .starts_with("/tmp/bd-appearance-smoke.")
+            || root
+                .to_string_lossy()
+                .starts_with("/tmp/bd-daily-driver-smoke.")
     );
     assert_eq!(
         std::env::var("BD_APPEARANCE_SMOKE").as_deref(),
@@ -18,6 +21,17 @@ fn main() {
     );
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [action, file] if action == "set-file" => {
+            let path = PathBuf::from(file);
+            assert!(path.starts_with(&root));
+            let dims = image::image_dimensions(&path).unwrap();
+            let (candidate, _) = WallpaperCandidate::read(&path).unwrap();
+            let wallpaper = Wallpaper::Image(candidate.with_dimensions(dims.0, dims.1).unwrap());
+            let store = ThemeStore::user().unwrap();
+            store
+                .write_wallpaper(store.read_wallpaper().unwrap().as_ref(), &wallpaper)
+                .unwrap();
+        }
         [action, choice] if action == "set" && matches!(choice.as_str(), "first" | "second") => {
             let path = root.join(format!("{choice}.png"));
             let raster = RgbImage::from_fn(640, 480, |x, y| {

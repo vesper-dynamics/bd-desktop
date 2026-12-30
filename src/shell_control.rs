@@ -28,6 +28,13 @@ pub enum Action {
         /// Foreign-toplevel identifier.
         id: String,
     },
+    /// Request that this stable window ID close cleanly.
+    Close {
+        /// Foreign-toplevel identifier.
+        id: String,
+    },
+    /// Toggle Show Desktop on the active workspace (minimize all or restore).
+    ShowDesktop,
     /// Switch to one of the four virtual workspaces.
     Workspace {
         /// Zero-based workspace index.
@@ -109,6 +116,20 @@ impl MediaKey {
     }
 }
 
+/// Logical output metadata reported by the compositor.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct OutputInfo {
+    /// Output connector or logical name.
+    pub name: String,
+    /// Logical width in pixels.
+    pub width: i32,
+    /// Logical height in pixels.
+    pub height: i32,
+    /// Whether this output is the primary desktop output.
+    #[serde(default)]
+    pub primary: bool,
+}
+
 /// Most recent response from the private compositor channel.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct ControlSnapshot {
@@ -123,12 +144,24 @@ pub struct ControlSnapshot {
     /// Per-workspace tiling policy, when supported by the compositor.
     #[serde(default)]
     pub tiling: Option<[bool; 4]>,
+    /// Whether Show Desktop currently has windows minimized on the active workspace.
+    #[serde(default)]
+    pub show_desktop_active: bool,
+    /// Whether a fullscreen window is active on the current workspace.
+    #[serde(default)]
+    pub fullscreen_active: bool,
+    /// Whether the compositor pointer currently rests inside a mapped shell panel.
+    #[serde(default)]
+    pub pointer_on_panel: bool,
     /// Logical output width.
     #[serde(default)]
     pub output_width: i32,
     /// Logical output height.
     #[serde(default)]
     pub output_height: i32,
+    /// Available logical outputs reported by the compositor.
+    #[serde(default)]
+    pub outputs: Vec<OutputInfo>,
     #[serde(default)]
     pub(crate) toggle_overview: bool,
     #[serde(default)]
@@ -299,6 +332,17 @@ fn workspace_requests_match_additive_wire_contract() {
         })
         .unwrap(),
         serde_json::json!({"kind":"set_tiling","workspace":1,"enabled":true})
+    );
+    assert_eq!(
+        serde_json::to_value(Action::Close {
+            id: "fixture".into()
+        })
+        .unwrap(),
+        serde_json::json!({"kind":"close","id":"fixture"})
+    );
+    assert_eq!(
+        serde_json::to_value(Action::ShowDesktop).unwrap(),
+        serde_json::json!({"kind":"show_desktop"})
     );
 }
 

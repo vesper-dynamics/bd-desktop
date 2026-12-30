@@ -94,6 +94,11 @@ impl Daemon {
 #[derive(Clone)]
 pub(crate) enum Action {
     Dismiss { id: u32, revision: u64 },
+    DismissApp(String),
+    DismissAll,
+    ClearHistory,
+    MarkRead,
+    SetDnd(bool),
     Invoke { id: u32, revision: u64, key: String },
 }
 #[derive(Clone)]
@@ -165,6 +170,27 @@ impl Handle {
                             if closed {
                                 emit_closed(id, Reason::Dismissed);
                             }
+                        }
+                        Some(Action::DismissApp(app)) => {
+                            let ids = actor.lock().unwrap().dismiss_app(&app);
+                            for id in ids {
+                                emit_closed(id, Reason::Dismissed);
+                            }
+                        }
+                        Some(Action::DismissAll) => {
+                            let ids = actor.lock().unwrap().dismiss_all();
+                            for id in ids {
+                                emit_closed(id, Reason::Dismissed);
+                            }
+                        }
+                        Some(Action::ClearHistory) => {
+                            actor.lock().unwrap().clear_history();
+                        }
+                        Some(Action::MarkRead) => {
+                            actor.lock().unwrap().mark_read();
+                        }
+                        Some(Action::SetDnd(enabled)) => {
+                            actor.lock().unwrap().set_dnd(enabled);
                         }
                         Some(Action::Invoke { id, revision, key }) => {
                             let result = actor.lock().unwrap().action(id, revision, &key);

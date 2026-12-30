@@ -2,7 +2,7 @@
 use crate::{
     catalog::Catalog,
     panel_layout::{
-        Applet, Layout, MAX_PINS, Placement, Presentation,
+        Applet, DateFormat, Layout, MAX_PINS, Placement, Presentation,
         store::{Review, Store},
     },
 };
@@ -425,14 +425,32 @@ impl gpui::Render for LayoutView {
                         } else {
                             "Reserve edge off"
                         },
-                        if self.draft.reserve {
+                        if self.draft.reserve && !self.draft.auto_hide {
+                            ButtonVariant::Primary
+                        } else {
+                            ButtonVariant::Secondary
+                        },
+                        Self::ready(!self.draft.auto_hide),
+                        cx.listener(|v, _, _, cx| {
+                            v.draft.reserve = !v.draft.reserve;
+                            cx.notify()
+                        }),
+                    ))
+                    .child(action_button(
+                        "auto-hide",
+                        if self.draft.auto_hide {
+                            "Auto-hide on"
+                        } else {
+                            "Auto-hide off"
+                        },
+                        if self.draft.auto_hide {
                             ButtonVariant::Primary
                         } else {
                             ButtonVariant::Secondary
                         },
                         ActionAvailability::Ready,
                         cx.listener(|v, _, _, cx| {
-                            v.draft.reserve = !v.draft.reserve;
+                            v.draft.auto_hide = !v.draft.auto_hide;
                             cx.notify()
                         }),
                     )),
@@ -456,7 +474,43 @@ impl gpui::Render for LayoutView {
                                 cx.notify();
                             }),
                         ))
-                    })),
+                    }))
+                    .child("Clock")
+                    .child(action_button(
+                        "clock-24h",
+                        if self.draft.clock_24h {
+                            "24-hour"
+                        } else {
+                            "12-hour"
+                        },
+                        ButtonVariant::Secondary,
+                        ActionAvailability::Ready,
+                        cx.listener(|v, _, _, cx| {
+                            v.draft.clock_24h = !v.draft.clock_24h;
+                            cx.notify();
+                        }),
+                    ))
+                    .children(
+                        [DateFormat::None, DateFormat::Short, DateFormat::Iso]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, fmt)| {
+                                div().id(("date-fmt", index)).child(action_button(
+                                    "date",
+                                    fmt.label(),
+                                    if self.draft.clock_date == fmt {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Secondary
+                                    },
+                                    ActionAvailability::Ready,
+                                    cx.listener(move |v, _, _, cx| {
+                                        v.draft.clock_date = fmt;
+                                        cx.notify();
+                                    }),
+                                ))
+                            }),
+                    ),
             )
             .child(
                 row().children([Page::Applets, Page::Pins].into_iter().enumerate().map(

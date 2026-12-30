@@ -10,7 +10,7 @@ The shell brings together live workspace controls, pinned applications, shared a
 
 **Development snapshot.** Run the cooperating shell safely inside an existing desktop; the native compositor path remains experimental. This is not a production login or authentication environment.
 
-![Actual Baby Dragon nested desktop with the Vesper Dusk wallpaper, dock, selected staged application entries and their icons](assets/screenshots/desktop.png)
+![Actual Baby Dragon nested desktop with Vesper Dusk wallpaper, unified taskbar, categorized start menu, pinned apps, workspaces and clock](assets/screenshots/desktop.png)
 
 *Actual 1280 × 800 nested Wayland capture from a disposable virtual KWin session, using Vesper Dusk and staged Baby Dragon application entries. No host desktop, user files or mockup.*
 
@@ -114,23 +114,43 @@ For the interactive panel, build this project and run the cooperating-shell exam
 
 ### Configurable panel and dock
 
-![Actual Settings Taskbar page, with placement, dock style, workspaces and reorderable items](assets/screenshots/panel-layout.png)
+![Actual Settings Taskbar page, with placement, dock style, auto-hide, clock/date format, workspaces and reorderable items](assets/screenshots/panel-layout.png)
 
 *The Settings app in a disposable nested session; changes stay in a draft until explicit Save taskbar.*
 
 Menus open next to the control that launched them and gently slide away from
-the panel; reduced motion skips the animation. The normal taskbar is quiet:
-Apps, pinned and running apps, a notification bell, compact status, active
-background apps and clock. An empty tray is hidden, and Now Playing is optional.
-There is no appearance, layout, Quit, or Workspaces menu button.
+the panel; reduced motion skips the animation. The normal taskbar is quiet and
+familiar: Apps, unified pinned and running apps (sharing one taskbar entry per
+application, grouping multiple windows with a count badge and running
+indicator), a notification bell with unread count and Do Not Disturb, compact
+quick settings, active background tray apps, configurable 12/24-hour clock
+with optional date, and a trailing Show Desktop edge strip. An empty tray is
+hidden, and Now Playing is optional.
+
+Right-clicking any taskbar entry (or clicking a grouped multi-window entry)
+opens an anchored context menu with accurate compositor window metadata (never
+fake thumbnails), focus/minimize/restore, move to workspace 1–4, close window
+or close all, open a new window review, pin/unpin, and keyboard-accessible
+reorder. Drag-to-reorder works directly on pinned entries (persisted to
+`panel.json`) and unpinned running entries (preserved in-session).
+
+![Actual taskbar right-click context menu over Vesper Dusk](assets/screenshots/task-menu.png)
+
+![Actual calendar popover with month/year navigation and selectable dates](assets/screenshots/calendar.png)
+
+![Actual notification center with app grouping, unread clearing, and Do Not Disturb](assets/screenshots/notifications.png)
 
 Open **Settings → Taskbar** (or `bd-settings --page taskbar`) to configure
-placement, full-width taskbar or centered dock, reserved edge, order of items,
-and one to four workspace slots. A single workspace has no pill. The taskbar
-also preserves access to an occupied or active workspace outside the selected
-count; the compositor never closes or moves windows when a count changes.
-The four underlying compositor slots remain available via shortcuts and
-the overview. The taskbar reserves 44 logical pixels only when requested.
+placement, full-width taskbar or centered dock, reserved edge, optional
+auto-hide (which releases reserved work area, collapses to a 3 px screen-edge
+trigger strip when inactive or during fullscreen, and reveals on edge hover or
+open popover), 12/24-hour clock, optional short/ISO date display, order of
+items, and one to four workspace slots. A single workspace has no pill. The
+taskbar also preserves access to an occupied or active workspace outside the
+selected count; the compositor never closes or moves windows when a count
+changes. The four underlying compositor slots remain available via shortcuts
+and the overview. The taskbar reserves 44 logical pixels only when requested
+and auto-hide is off.
 
 The **Pinned apps** tab searches installed, launchable Desktop Entry rows.
 Add up to eight distinct entries, reorder or remove them, and place the Pins

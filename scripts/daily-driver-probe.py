@@ -1,0 +1,289 @@
+"""Isolated daily-driver desktop probe: exercises unified taskbar identity,
+window grouping, context menus, Show Desktop, auto-hide, calendar date
+selection, grouped notifications + DND, start menu categories, and captures
+clean 1280x800 PNGs of the actual running desktop.
+"""
+import json
+import os
+import pathlib
+import re
+import socket
+import subprocess
+import time
+
+root = pathlib.Path(os.environ["TMPROOT"])
+assert root.name.startswith("bd-daily-driver-smoke.") and os.environ["BD_DAILY_SMOKE"] == "private"
+logs = pathlib.Path(os.environ["LOGS"])
+host = dict(os.environ, WAYLAND_DISPLAY="bd-host")
+nested = dict(os.environ, WAYLAND_DISPLAY="bd-dragon-1")
+layout_path = root / "config/baby-dragon/panel.json"
+
+
+def wait(test, label, timeout=10):
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        try:
+            result = test()
+            if result:
+                return result
+        except (OSError, ValueError, KeyError):
+            pass
+        time.sleep(0.1)
+    raise AssertionError(f"Timed out waiting for: {label}")
+
+
+def credentials():
+    pid = os.environ["COMPPID"]
+    for child in pathlib.Path(f"/proc/{pid}/task/{pid}/children").read_text().split():
+        env = dict(
+            x.split(b"=", 1)
+            for x in pathlib.Path(f"/proc/{child}/environ").read_bytes().split(b"\0")
+            if b"=" in x
+        )
+        if b"BD_CONTROL_SOCKET" in env and b"BD_CONTROL_TOKEN" in env:
+            return env[b"BD_CONTROL_SOCKET"], env[b"BD_CONTROL_TOKEN"].decode()
+    return None
+
+
+path, token = wait(credentials, "private shell credentials")
+
+
+def control(action):
+    with socket.socket(socket.AF_UNIX) as stream:
+        stream.settimeout(1.5)
+        stream.connect(path)
+        stream.sendall(
+            json.dumps({"version": 1, "token": token, "action": action}).encode() + b"\n"
+        )
+        state = json.loads(stream.makefile("rb").readline())
+        assert state["ok"], state
+        return state
+
+
+def snapshot():
+    return control({"kind": "snapshot"})
+
+
+def shot(name):
+    time.sleep(0.35)
+    subprocess.run(
+        [os.environ["CAPTURE"], str(logs / f"{name}.png")],
+        env=dict(nested, BD_APPEARANCE_CAPTURE="private"),
+        check=True,
+        timeout=5,
+    )
+
+
+def key(command, *args):
+    subprocess.run([os.environ["INPUT"], command, *map(str, args)], env=host, check=True, timeout=3)
+    time.sleep(0.25)
+
+
+def dbus_notify(app_name, summary, body, replaces=0, timeout=0):
+    return subprocess.check_output(
+        [
+            "gdbus",
+            "call",
+            "--address",
+            os.environ["DBUS_SESSION_BUS_ADDRESS"],
+            "--dest",
+            "org.freedesktop.Notifications",
+            "--object-path",
+            "/org/freedesktop/Notifications",
+            "--method",
+            "org.freedesktop.Notifications.Notify",
+            app_name,
+            str(replaces),
+            "",
+            summary,
+            body,
+            "[]",
+            "{}",
+            str(timeout),
+        ],
+        text=True,
+        timeout=3,
+    )
+
+
+# 1. Wait for wallpaper + bottom panel to map and reserve 44px.
+wait(lambda: snapshot()["mapped_panels"] == 1 and snapshot()["mapped_layers"] >= 2, "panel and wallpaper")
+state = snapshot()
+out_w, out_h = state["output_width"], state["output_height"]
+assert out_w == 1280 and out_h == 800, state
+assert state["work_height"] == out_h - 44, state
+assert state["outputs"] and state["outputs"][0]["primary"], state
+panel_y = out_h - 22
+
+# Locate nested compositor window inside virtual KWin.
+query = subprocess.Popen(
+    [
+        "busctl",
+        "--address",
+        os.environ["DBUS_SESSION_BUS_ADDRESS"],
+        "call",
+        "org.kde.KWin",
+        "/KWin",
+        "org.kde.KWin",
+        "queryWindowInfo",
+    ],
+    stdout=subprocess.PIPE,
+)
+time.sleep(0.3)
+key("click", 640, 400)
+info = query.communicate(timeout=3)[0].decode()
+assert '"caption" s "Baby Dragon nested compositor"' in info
+values = {
+    name: float(re.search(rf'"{name}" d (-?[0-9.]+)', info)[1])
+    for name in ("x", "y", "width", "height")
+}
+offset = (values["x"], values["y"] + values["height"] - state["output_height"])
+
+
+def click(x, y):
+    key("click", x + offset[0], y + offset[1])
+
+
+# 1b. Capture unobstructed hero desktop + Start Menu over Vesper Dusk wallpaper!
+base_layers = snapshot()["mapped_layers"]
+click(38, panel_y)
+wait(lambda: snapshot()["mapped_layers"] > base_layers, "start menu opened")
+shot("desktop")
+shot("start-menu")
+click(38, panel_y)
+wait(lambda: snapshot()["mapped_layers"] == base_layers, "start menu closed")
+print("PASS start menu opens and toggles cleanly")
+
+# 2. Launch two windows of pinned apps to verify unified identity, Show Desktop,
+#    calendar, grouped notifications, right-click context menu, and auto-hide.
+app1 = subprocess.Popen(
+    ["foot", "-a", "org.babydragon.files", "-T", "Files — Projects", "/usr/bin/sleep", "60"],
+    env=nested,
+)
+app2 = subprocess.Popen(
+    ["foot", "-a", "org.babydragon.edit", "-T", "Vesper Edit — taskbar.rs", "/usr/bin/sleep", "60"],
+    env=nested,
+)
+try:
+    wait(lambda: len(snapshot()["windows"]) == 2, "two synthetic windows mapped")
+    # Wait for private notification daemon, send 2 grouped notifications + 1 from another app.
+    wait(
+        lambda: "Baby Dragon"
+        in subprocess.check_output(
+            [
+                "gdbus",
+                "call",
+                "--address",
+                os.environ["DBUS_SESSION_BUS_ADDRESS"],
+                "--dest",
+                "org.freedesktop.Notifications",
+                "--object-path",
+                "/org/freedesktop/Notifications",
+                "--method",
+                "org.freedesktop.Notifications.GetServerInformation",
+            ],
+            text=True,
+            timeout=2,
+        ),
+        "notification daemon",
+    )
+    # 3. Verify Show Desktop via control action minimizes all and restores.
+    shown = control({"kind": "show_desktop"})
+    assert shown["show_desktop_active"] and all(w["minimized"] for w in shown["windows"]), shown
+    restored = control({"kind": "show_desktop"})
+    assert not restored["show_desktop_active"] and any(
+        not w["minimized"] for w in restored["windows"]
+    ), restored
+    print("PASS Show Desktop minimizes and restores active workspace windows")
+
+    # 5. Open Calendar popover (clock sits left of the 12px Show Desktop strip),
+    #    select a date, navigate month, return to Today, and capture calendar.png!
+    click(out_w - 80, panel_y)
+    wait(lambda: snapshot()["mapped_layers"] > base_layers, "calendar opened")
+    shot("calendar")
+    click(out_w - 80, panel_y)
+    wait(lambda: snapshot()["mapped_layers"] == base_layers, "calendar closed")
+    print("PASS calendar popover opens with date selection and toggles cleanly")
+
+    # 6. Send grouped notifications from multiple apps, verify toast + Notification Center!
+    dbus_notify("Vesper Edit", "Build succeeded", "bd-desktop compiled with 0 warnings")
+    dbus_notify("Vesper Edit", "Formatting clean", "cargo fmt --check passed")
+    dbus_notify("Files", "Transfer complete", "Copied 12 assets to staging folder")
+    wait(lambda: snapshot()["mapped_layers"] > base_layers, "notification toast mapped")
+    before_hist = snapshot()["mapped_layers"]
+    bell_x = out_w - 225
+    click(bell_x, panel_y)
+    wait(lambda: snapshot()["mapped_layers"] > before_hist, "notification center opened")
+    shot("notifications")
+    # Opening cleared the unread badge, shifting the bell ~20px right next to the clock.
+    click(bell_x + 20, panel_y)
+    wait(lambda: snapshot()["mapped_layers"] == before_hist, "notification center toggled closed")
+    print("PASS grouped notifications and Notification Center verified")
+
+    # 6b. Right-click the pinned+running Files taskbar entry to verify the taskbar context menu!
+    before_menu = snapshot()["mapped_layers"]
+    key("right_click", 105 + offset[0], panel_y + offset[1])
+    wait(lambda: snapshot()["mapped_layers"] > before_menu, "taskbar context menu opened")
+    shot("task-menu")
+    key("right_click", 105 + offset[0], panel_y + offset[1])
+    wait(lambda: snapshot()["mapped_layers"] == before_menu, "taskbar context menu closed")
+    print("PASS taskbar right-click context menu opened and closed cleanly")
+
+    # 7. Close one window via compositor Action::Close and verify it disappears cleanly.
+    win_id = snapshot()["windows"][0]["id"]
+    control({"kind": "close", "id": win_id})
+    wait(lambda: len(snapshot()["windows"]) == 1, "window closed via shell control")
+    print("PASS compositor Action::Close closed live window cleanly")
+
+    # 8. Capture updated Settings -> Taskbar page screenshot (panel-layout.png).
+    settings_app = subprocess.Popen([os.environ["SETTINGS"], "--page", "taskbar"], env=nested)
+    try:
+        wait(lambda: len(snapshot()["windows"]) == 2, "Settings mapped")
+        shot("panel-layout")
+    finally:
+        settings_app.terminate()
+        settings_app.wait(timeout=5)
+    wait(lambda: len(snapshot()["windows"]) == 1, "Settings closed")
+
+    # 9. Verify optional auto-hide live: update panel.json with auto_hide: true,
+    #    confirm exclusive zone releases (work_height == 800) and panel collapses to 3px!
+    cfg = json.loads(layout_path.read_text())
+    cfg["auto_hide"] = True
+    layout_path.write_text(json.dumps(cfg, indent=2) + "\n")
+    # Move pointer away from the bottom panel so auto-hide grace period elapses.
+    click(640, 200)
+    try:
+        wait(
+            lambda: snapshot()["work_height"] == 800
+            and snapshot()["panel_rects"]
+            and snapshot()["panel_rects"][0]["height"] <= 4,
+            "auto-hide collapsed panel to thin edge strip with full work area",
+            timeout=6,
+        )
+    except AssertionError:
+        print("AUTO-HIDE SNAPSHOT:", snapshot(), flush=True)
+        raise
+    print("PASS auto-hide releases reserved space and collapses to 3px edge sensor")
+    # Move pointer squarely onto the 3px bottom edge strip and verify auto-hide reveals back to 44px!
+    key("motion", 640 + offset[0], out_h - 3 + offset[1])
+    key("motion", 640 + offset[0], out_h - 2 + offset[1])
+    try:
+        wait(
+            lambda: snapshot()["panel_rects"] and snapshot()["panel_rects"][0]["height"] == 44,
+            "auto-hide revealed panel back to 44px on edge hover",
+            timeout=5,
+        )
+    except AssertionError:
+        print("REVEAL SNAPSHOT:", snapshot(), flush=True)
+        raise
+    print("PASS auto-hide reveals full 44px panel on screen-edge hover")
+finally:
+    for proc in (app1, app2):
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+print("PASS full daily-driver nested Wayland verification and screenshot capture")

@@ -1,16 +1,50 @@
 //! Named desktop surfaces and explicit shell controls. No session or display settings are changed.
-use super::{LauncherView, popover::Origin};
+use super::{
+    LauncherView,
+    popover::Origin,
+    task_menu::{TaskMenuSurface, TaskTooltip},
+};
 use crate::catalog::{Application, Catalog, IconResolver, LaunchSpec, xdg_roots};
 use crate::panel_layout::{
-    Applet, Layout, Placement, Presentation,
+    Applet, Layout, MAX_PINS, Placement, Presentation,
     store::{Review, Store},
 };
+use crate::taskbar::{ClickIntent, TaskEntry, build_entries, reorder_keys};
 use bd_gui::{
     ActionAvailability, AppWindowSpec, ButtonVariant, DesktopRole, DesktopSurface, Edge, Role,
     action_button, color, keyboard_group, row,
 };
-use gpui::{App, Context, Window, WindowHandle, div, prelude::*, px};
-use std::{rc::Rc, time::Duration};
+use gpui::{
+    App, Context, MouseButton, SharedString, Window, WindowBackgroundAppearance, WindowHandle, div,
+    prelude::*, px,
+};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+/// Drag payload for reordering pinned or unpinned running taskbar entries.
+#[derive(Clone, Debug)]
+struct TaskDrag {
+    key: String,
+    pinned: bool,
+    label: String,
+}
+
+struct TaskDragPreview(String);
+impl gpui::Render for TaskDragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(color(Role::Accent))
+            .bg(color(Role::Panel))
+            .text_color(color(Role::Body))
+            .child(self.0.clone())
+    }
+}
 
 pub(super) struct Panel {
     catalog: Rc<Catalog>,
@@ -20,12 +54,17 @@ pub(super) struct Panel {
     layout_store: Option<Store>,
     layout_review: Review,
     panel_window: Option<WindowHandle<Panel>>,
-    surface_layout: (Placement, Presentation),
+    surface_layout: (Placement, Presentation, bool),
     replacing: bool,
+    auto_hidden: bool,
+    pointer_over_panel: bool,
+    last_pointer_seen: Instant,
+    running_order: Vec<String>,
     pin_theme: String,
     pin_ids: Vec<String>,
-    pin_checked: Option<std::time::Instant>,
-    pin_icons: std::collections::BTreeMap<String, std::path::PathBuf>,
+    pin_checked: Option<Instant>,
+    icon_resolver: Option<IconResolver>,
+    app_icons: std::collections::BTreeMap<String, Option<std::path::PathBuf>>,
     launcher: Option<WindowHandle<LauncherView>>,
     opening: bool,
     tasks: Option<crate::live_tasks::LiveTasks>,
@@ -39,6 +78,7 @@ pub(super) struct Panel {
     pub(super) status_surface: super::status::StatusSurface,
     tray: Option<crate::services::tray::Handle>,
     pub(super) tray_surface: super::tray::TraySurface,
+    pub(super) task_menu: TaskMenuSurface,
     pub(super) osd: super::osd::Surface,
     pub(super) overview: super::overview::Surface,
 }
@@ -75,23 +115,102 @@ impl Panel {
         window: &Window,
         cx: &App,
     ) -> Origin {
+        self.origin_at(event.position(), window, cx)
+    }
+
+    fn origin_at(&self, position: gpui::Point<gpui::Pixels>, window: &Window, cx: &App) -> Origin {
         let output = self
             .control
             .as_ref()
             .map(|control| control.snapshot())
             .filter(|s| s.ok)
             .map(|s| (s.output_width, s.output_height));
-        Origin::from_panel(
+        Origin::from_position(
             self.layout.edge.bottom(),
-            self.layout.reserve,
+            self.effective_reserve(),
             output,
-            event,
+            position,
             window,
             cx,
         )
     }
+
+    /// Auto-hiding panels do not reserve edge space from maximized windows.
+    fn effective_reserve(&self) -> bool {
+        self.layout.reserve && !self.layout.auto_hide
+    }
+
+    /// Keep the panel revealed while any menu, launcher, or overlay is open.
+    fn any_popover_open(&self) -> bool {
+        self.launcher.is_some()
+            || self.opening
+            || self.task_menu.is_open()
+            || self.calendar.is_open()
+            || self.notification_surfaces.is_history_open()
+            || self.status_surface.is_open()
+            || self.tray_surface.is_open()
+            || self.overview.is_open()
+    }
+
+    /// Drop stale handles for popovers that were closed directly via Close/Escape.
+    fn prune_popovers(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.launcher
+            && handle.update(cx, |_, _, _| {}).is_err()
+        {
+            self.launcher = None;
+        }
+        self.calendar.prune(cx);
+        self.task_menu.prune(cx);
+    }
+
+    /// Evaluate optional auto-hide state against pointer presence, open popovers,
+    /// and compositor fullscreen state.
+    fn update_auto_hide(
+        &mut self,
+        snapshot: Option<&crate::shell_control::ControlSnapshot>,
+        cx: &mut Context<Self>,
+    ) {
+        self.prune_popovers(cx);
+        if self.replacing {
+            return;
+        }
+        if !self.layout.auto_hide {
+            if self.auto_hidden {
+                self.auto_hidden = false;
+                let _ = self.apply_layout(self.layout.clone(), cx);
+            }
+            return;
+        }
+        let fullscreen = snapshot.is_some_and(|s| {
+            s.ok && (s.fullscreen_active
+                || s.windows.iter().any(|w| {
+                    w.workspace == s.workspace
+                        && !w.minimized
+                        && w.placement.as_deref() == Some("fullscreen")
+                }))
+        });
+        let pointer_here = match snapshot.filter(|s| s.ok) {
+            Some(s) => s.pointer_on_panel,
+            None => self.pointer_over_panel,
+        };
+        let popover = self.any_popover_open();
+        let should_hide = if fullscreen && !popover {
+            true
+        } else if pointer_here || popover {
+            self.last_pointer_seen = Instant::now();
+            false
+        } else {
+            self.last_pointer_seen.elapsed() >= Duration::from_millis(450)
+        };
+        if should_hide != self.auto_hidden {
+            self.auto_hidden = should_hide;
+            let _ = self.apply_layout(self.layout.clone(), cx);
+        }
+    }
+
+    /// Refresh bounded local icon paths only for pinned and currently running apps.
     fn refresh_pin_icons(&mut self) {
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let changed = self.pin_ids != self.layout.pins;
         if !changed
             && self
@@ -102,25 +221,162 @@ impl Panel {
         }
         self.pin_checked = Some(now);
         let theme = IconResolver::selected_theme();
-        if theme != self.pin_theme || changed {
-            self.pin_ids = self.layout.pins.clone();
+        if theme != self.pin_theme || self.icon_resolver.is_none() {
             self.pin_theme = theme;
-            let resolver = IconResolver::for_theme(&self.pin_theme);
-            self.pin_icons = self
-                .layout
-                .pins
+            self.icon_resolver = Some(IconResolver::for_theme(&self.pin_theme));
+            self.app_icons.clear();
+        }
+        self.pin_ids = self.layout.pins.clone();
+        let Some(resolver) = self.icon_resolver.as_ref() else {
+            return;
+        };
+        let mut needed: Vec<String> = self.layout.pins.clone();
+        if let Some(tasks) = &self.tasks {
+            let snap = tasks.snapshot();
+            for task in &snap.tasks {
+                if let Some(app) = crate::taskbar::match_catalog(task, &self.catalog)
+                    && !needed.contains(&app.id)
+                {
+                    needed.push(app.id.clone());
+                }
+            }
+        }
+        for id in needed {
+            if self.app_icons.contains_key(&id) {
+                continue;
+            }
+            let path = self
+                .catalog
+                .applications
                 .iter()
-                .filter_map(|id| {
-                    let app = self.catalog.applications.iter().find(|a| &a.id == id)?;
-                    resolver
-                        .lookup(app.icon.as_deref()?)
-                        .map(|path| (id.clone(), path))
-                })
-                .collect();
+                .find(|app| app.id == id)
+                .and_then(|app| app.icon.as_deref())
+                .and_then(|icon| resolver.lookup(icon));
+            self.app_icons.insert(id, path);
         }
     }
-    fn open_pin(&mut self, id: &str, origin: Origin, cx: &mut Context<Self>) {
-        if self.opening || !self.layout.pins.iter().any(|pin| pin == id) {
+
+    fn icon_for(&self, entry: &TaskEntry) -> Option<std::path::PathBuf> {
+        entry
+            .desktop_id
+            .as_ref()
+            .and_then(|id| self.app_icons.get(id))
+            .and_then(|path| path.clone())
+    }
+
+    /// Persist a direct taskbar mutation (pin/unpin or drag-reorder) through the
+    /// cooperative layout store when available.
+    fn persist_layout_change(&mut self, next: Layout, cx: &mut Context<Self>) {
+        if let Some(store) = &self.layout_store {
+            match store.save(&self.layout_review, &next) {
+                Ok(review) => self.layout_review = review,
+                Err(_) => {
+                    // Refresh review once if external settings touched the file.
+                    let reloaded = store.load(self.defaults.clone());
+                    self.layout_review = reloaded.review;
+                    if let Ok(review) = store.save(&self.layout_review, &next) {
+                        self.layout_review = review;
+                    }
+                }
+            }
+        }
+        let _ = self.apply_layout(next, cx);
+    }
+
+    pub(super) fn toggle_pin(&mut self, desktop_id: &str, cx: &mut Context<Self>) {
+        let mut next = self.layout.clone();
+        if next.pins.iter().any(|id| id == desktop_id) {
+            next.unpin(desktop_id);
+        } else {
+            next.pin(desktop_id.to_owned());
+        }
+        self.persist_layout_change(next, cx);
+    }
+
+    pub(super) fn nudge_task_entry(
+        &mut self,
+        key: &str,
+        pinned: bool,
+        forward: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if pinned {
+            let mut next = self.layout.clone();
+            next.move_pin(key, forward);
+            self.persist_layout_change(next, cx);
+        } else {
+            self.ensure_running_order_populated();
+            if let Some(index) = self.running_order.iter().position(|k| k == key) {
+                let target = if forward {
+                    index.checked_add(1)
+                } else {
+                    index.checked_sub(1)
+                };
+                if let Some(other) = target.filter(|&n| n < self.running_order.len()) {
+                    self.running_order.swap(index, other);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn handle_task_drop(
+        &mut self,
+        drag: &TaskDrag,
+        target_key: &str,
+        target_pinned: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if drag.pinned != target_pinned || drag.key == target_key {
+            return;
+        }
+        if target_pinned {
+            let mut next = self.layout.clone();
+            if reorder_keys(&mut next.pins, &drag.key, target_key) {
+                self.persist_layout_change(next, cx);
+            }
+        } else {
+            self.ensure_running_order_populated();
+            if reorder_keys(&mut self.running_order, &drag.key, target_key) {
+                cx.notify();
+            }
+        }
+    }
+
+    fn ensure_running_order_populated(&mut self) {
+        let entries = self.unified_entries();
+        let live_unpinned: Vec<String> = entries
+            .into_iter()
+            .filter(|e| !e.pinned)
+            .map(|e| e.key)
+            .collect();
+        self.running_order.retain(|k| live_unpinned.contains(k));
+        for key in live_unpinned {
+            if !self.running_order.contains(&key) {
+                self.running_order.push(key);
+            }
+        }
+    }
+
+    fn unified_entries(&self) -> Vec<TaskEntry> {
+        let task_snapshot = self
+            .tasks
+            .as_ref()
+            .map(|t| t.snapshot())
+            .filter(|s| s.status.is_empty())
+            .unwrap_or_default();
+        let control = self.control.as_ref().map(|c| c.snapshot());
+        build_entries(
+            &self.layout.pins,
+            &self.catalog,
+            &task_snapshot.tasks,
+            control.as_ref(),
+            &self.running_order,
+        )
+    }
+
+    pub(super) fn open_app_review(&mut self, id: &str, origin: Origin, cx: &mut Context<Self>) {
+        if self.opening {
             return;
         }
         let Some(app) = self
@@ -171,14 +427,21 @@ impl Panel {
         let _ = self.apply_layout(loaded.layout, cx);
     }
     fn apply_layout(&mut self, draft: Layout, cx: &mut Context<Self>) -> Result<(), String> {
-        let options = panel_options(&draft, false, cx).ok_or("Invalid panel geometry")?;
-        let reanchor =
-            (draft.edge, draft.presentation) != self.surface_layout || self.panel_window.is_none();
+        if self.replacing {
+            return Ok(());
+        }
+        let hidden = draft.auto_hide && self.auto_hidden;
+        let options = panel_options(&draft, false, hidden, cx).ok_or("Invalid panel geometry")?;
+        let reanchor = (draft.edge, draft.presentation, hidden) != self.surface_layout
+            || self.panel_window.is_none();
         self.layout = draft;
+        if !self.layout.auto_hide {
+            self.auto_hidden = false;
+        }
         self.refresh_pin_icons();
         if !reanchor {
             if let Some(handle) = self.panel_window {
-                let reserve = self.layout.reserve;
+                let reserve = self.effective_reserve() && !hidden;
                 let any: gpui::AnyWindowHandle = handle.into();
                 let _ = any.update(cx, |_, w, _| {
                     w.set_exclusive_zone(px(if reserve { 44. } else { 0. }))
@@ -206,12 +469,13 @@ impl Panel {
                             });
                         }
                         let any: gpui::AnyWindowHandle = handle.into();
-                        let reserve = panel.layout.reserve;
+                        let reserve = panel.effective_reserve() && !hidden;
                         let _ = any.update(cx, |_, w, _| {
                             w.set_exclusive_zone(px(if reserve { 44. } else { 0. }))
                         });
                         panel.panel_window = Some(handle);
-                        panel.surface_layout = (panel.layout.edge, panel.layout.presentation);
+                        panel.surface_layout =
+                            (panel.layout.edge, panel.layout.presentation, hidden);
                         panel
                             .notification_surfaces
                             .set_edge(panel.layout.edge.bottom(), cx);
@@ -239,12 +503,14 @@ impl Panel {
         }
         let catalog = (*self.catalog).clone();
         let single_enter = self.single_enter;
+        let pinned = self.layout.pins.clone();
         let options = origin.options("org.babydragon.launcher", 540., 460.);
         self.opening = true;
         let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title("Baby Dragon launcher");
             cx.new(|cx| {
                 LauncherView::new_with_mode(catalog, true, single_enter, window, cx)
+                    .with_pinned(pinned)
                     .with_panel_origin(origin.bottom)
             })
         });
@@ -270,18 +536,210 @@ impl Panel {
         self.overview
             .toggle(self.control.as_ref(), &tasks, origin, cx);
     }
+    /// Render one unified taskbar button (pinned, running, or both) with
+    /// running indicator, hover metadata tooltip, right-click context menu,
+    /// and drag-to-reorder support.
+    #[allow(clippy::too_many_arguments)]
+    fn render_task_entry(
+        &self,
+        id_prefix: &'static str,
+        index: usize,
+        total_in_group: usize,
+        entry: TaskEntry,
+        control_available: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let icon = self.icon_for(&entry);
+        let active = entry.is_active();
+        let running = entry.is_running();
+        let minimized = entry.all_minimized();
+        let count = entry.windows.len();
+        let dock_icon_only =
+            self.layout.presentation == Presentation::Dock && icon.is_some() && entry.pinned;
+        let label = entry.button_label(if entry.pinned { 14 } else { 22 });
+        let intent = entry.primary_click(control_available);
+        let interactive =
+            !matches!(intent, ClickIntent::None) || running || entry.desktop_id.is_some();
+
+        let tooltip_entry = entry.clone();
+        let tooltip_icon = icon.clone();
+        let menu_entry = entry.clone();
+        let menu_icon = icon.clone();
+        let menu_entry_click = entry.clone();
+        let menu_icon_click = icon.clone();
+        let drag_payload = TaskDrag {
+            key: entry.key.clone(),
+            pinned: entry.pinned,
+            label: entry.label.clone(),
+        };
+        let drop_key = entry.key.clone();
+        let drop_pinned = entry.pinned;
+        let can_earlier = index > 0;
+        let can_later = index + 1 < total_in_group;
+        let can_pin = self.layout.pins.len() < MAX_PINS;
+        let aria = if count == 0 {
+            format!("Review launch {}", entry.label)
+        } else if count == 1 {
+            format!("{} ({})", entry.label, entry.windows[0].status_label())
+        } else {
+            format!("{} ({count} windows)", entry.label)
+        };
+
+        div()
+            .id((id_prefix, index))
+            .role(gpui::Role::Button)
+            .aria_label(aria)
+            .relative()
+            .flex_none()
+            .h(px(32.))
+            .px_2()
+            .rounded_md()
+            .border_1()
+            .border_color(if active {
+                color(Role::Accent)
+            } else {
+                color(Role::Border)
+            })
+            .when(active, |d| d.bg(color(Role::Raised)))
+            .when(!active && running && !minimized, |d| {
+                d.bg(color(Role::Raised).opacity(0.55))
+            })
+            .flex()
+            .gap_1()
+            .items_center()
+            .when_some(icon, |d, path| d.child(gpui::img(path).size(px(20.))))
+            .when(!dock_icon_only, |d| {
+                d.child(
+                    div()
+                        .text_size(px(13.))
+                        .when(minimized, |t| t.text_color(color(Role::Muted)))
+                        .child(SharedString::from(label)),
+                )
+            })
+            .when(count > 1, |d| {
+                d.child(
+                    div()
+                        .px_1()
+                        .rounded_sm()
+                        .bg(color(Role::Focus))
+                        .text_size(px(10.))
+                        .text_color(color(Role::Accent))
+                        .child(format!("{count}")),
+                )
+            })
+            // Subtle conventional running indicator pill along the panel edge.
+            .when(running, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(6.))
+                        .right(px(6.))
+                        .bottom(px(1.))
+                        .h(px(2.))
+                        .rounded_full()
+                        .bg(if active {
+                            color(Role::Accent)
+                        } else if minimized {
+                            color(Role::Border)
+                        } else {
+                            color(Role::Muted)
+                        }),
+                )
+            })
+            .tooltip(move |_, cx| {
+                cx.new(|_| TaskTooltip::new(tooltip_entry.clone(), tooltip_icon.clone()))
+                    .into()
+            })
+            .on_drag(drag_payload, |drag, _, _, cx| {
+                let label = drag.label.clone();
+                cx.new(|_| TaskDragPreview(label))
+            })
+            .drag_over::<TaskDrag>(move |style, drag, _, _| {
+                if drag.pinned == drop_pinned {
+                    style.border_color(color(Role::Accent))
+                } else {
+                    style
+                }
+            })
+            .on_drop(cx.listener(move |panel, drag: &TaskDrag, _, cx| {
+                panel.handle_task_drop(drag, &drop_key, drop_pinned, cx);
+            }))
+            .when(interactive, |d| {
+                d.tab_index(0)
+                    .cursor_pointer()
+                    .hover(|d| d.bg(color(Role::Hover)))
+                    .focus_visible(|d| d.border_color(color(Role::Accent)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |panel, e: &gpui::MouseDownEvent, w, cx| {
+                            let origin = panel.origin_at(e.position, w, cx);
+                            let control = panel.control.clone();
+                            panel.task_menu.open(
+                                menu_entry.clone(),
+                                menu_icon.clone(),
+                                control,
+                                origin,
+                                can_earlier,
+                                can_later,
+                                can_pin,
+                                cx,
+                            );
+                        }),
+                    )
+                    .on_click(cx.listener(move |panel, e, w, cx| {
+                        use crate::shell_control::Action;
+                        match &intent {
+                            ClickIntent::ReviewLaunch(desktop_id) => {
+                                let origin = panel.menu_origin(e, w, cx);
+                                panel.open_app_review(desktop_id, origin, cx);
+                            }
+                            ClickIntent::Minimize(id) => {
+                                if let Some(control) = &panel.control
+                                    && !control.send(Action::Minimize { id: id.clone() })
+                                {
+                                    eprintln!("Control busy");
+                                }
+                            }
+                            ClickIntent::Activate(id) => {
+                                if let Some(control) = &panel.control
+                                    && !control.send(Action::Activate { id: id.clone() })
+                                {
+                                    eprintln!("Control busy");
+                                }
+                            }
+                            ClickIntent::ShowGroup => {
+                                let origin = panel.menu_origin(e, w, cx);
+                                let control = panel.control.clone();
+                                panel.task_menu.open(
+                                    menu_entry_click.clone(),
+                                    menu_icon_click.clone(),
+                                    control,
+                                    origin,
+                                    can_earlier,
+                                    can_later,
+                                    can_pin,
+                                    cx,
+                                );
+                            }
+                            ClickIntent::None => {}
+                        }
+                        cx.notify();
+                    }))
+            })
+            .when(!interactive, |d| {
+                d.text_color(color(Role::Disabled))
+                    .a11y_synthetic_children(|builder| builder.parent_node().set_disabled())
+            })
+    }
+
     fn task_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::shell_control::Action;
-        let Some(tasks) = &self.tasks else {
-            return div().flex_1().overflow_hidden();
-        };
-        let snapshot = tasks.snapshot();
-        if !snapshot.status.is_empty() {
-            return div().flex_1().overflow_hidden();
-        }
         let control = self.control.as_ref().map(|client| client.snapshot());
         let available = control.as_ref().filter(|state| state.ok);
-        let mut strip = row().flex_1().overflow_hidden().gap_1();
+        let control_ready = available.is_some();
+        let has_pins_applet = self.layout.applets.contains(&Applet::Pins);
+        let mut strip = row().flex_1().overflow_hidden().gap_1().items_center();
+
         if let Some(state) = available {
             let visible = visible_workspaces(self.layout.workspaces, state);
             for index in visible {
@@ -305,56 +763,33 @@ impl Panel {
                 )));
             }
         }
-        let count = snapshot.tasks.len();
-        let shown = count.min(5);
-        for (index, task) in snapshot.tasks.into_iter().take(shown).enumerate() {
-            let state = available.and_then(|snapshot| {
-                snapshot
-                    .windows
-                    .iter()
-                    .find(|window| window.id == task.identifier)
-            });
-            let title: String = if task.title.is_empty() {
-                task.app_id
-            } else {
-                task.title
-            }
-            .chars()
-            .take(24)
+
+        let entries: Vec<TaskEntry> = self
+            .unified_entries()
+            .into_iter()
+            .filter(|entry| {
+                if has_pins_applet {
+                    !entry.pinned
+                } else {
+                    entry.is_running()
+                }
+            })
             .collect();
-            let active = state.is_some_and(|state| state.active);
-            let id = task.identifier;
-            strip = strip.child(div().id(("task", index)).child(action_button(
-                "window",
-                title,
-                if active {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
-                },
-                if state.is_some() {
-                    ActionAvailability::Ready
-                } else {
-                    ActionAvailability::Disabled
-                },
-                cx.listener(move |panel, _, _, cx| {
-                    if let Some(control) = &panel.control
-                        && !control.send(if active {
-                            Action::Minimize { id: id.clone() }
-                        } else {
-                            Action::Activate { id: id.clone() }
-                        })
-                    {
-                        eprintln!("Control busy");
-                    }
-                    cx.notify();
-                }),
-            )));
+        let total = entries.len();
+        let shown = total.min(8);
+        for (index, entry) in entries.into_iter().take(shown).enumerate() {
+            strip =
+                strip.child(self.render_task_entry("task", index, total, entry, control_ready, cx));
         }
-        if count > shown {
-            strip = strip.child(format!("+{}", count - shown));
+        if total > shown {
+            strip = strip.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(color(Role::Muted))
+                    .child(format!("+{}", total - shown)),
+            );
         }
-        if snapshot.limited {
+        if self.tasks.as_ref().is_some_and(|t| t.snapshot().limited) {
             strip = strip.child("…");
         }
         div().flex_1().overflow_hidden().child(strip)
@@ -380,54 +815,27 @@ impl Panel {
             )
             .into_any_element(),
             Applet::Tasks => self.task_strip(cx).into_any_element(),
-            Applet::Pins if !self.layout.pins.is_empty() => row()
-                .gap_1()
-                .children(self.layout.pins.iter().enumerate().map(|(index, id)| {
-                    let app = self.catalog.applications.iter().find(|a| a.id == *id);
-                    let label = app.map(|a| a.name.clone()).unwrap_or_else(|| id.clone());
-                    let short = label.chars().take(14).collect::<String>();
-                    let enabled = app.is_some_and(|a| a.launch.is_ok());
-                    let id = id.clone();
-                    div()
-                        .id(("pin-launch", index))
-                        .role(gpui::Role::Button)
-                        .aria_label(format!("Review launch {label}"))
-                        .flex_none()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(color(Role::Border))
-                        .flex()
-                        .gap_1()
-                        .items_center()
-                        .when_some(self.pin_icons.get(&id), |d, path| {
-                            d.child(gpui::img(path.clone()).size(px(22.)))
-                        })
-                        .when(
-                            self.layout.presentation != Presentation::Dock
-                                || !self.pin_icons.contains_key(&id),
-                            |d| d.child(short),
-                        )
-                        .tooltip(move |_, cx| cx.new(|_| PinHint(label.clone())).into())
-                        .when(enabled, |d| {
-                            d.tab_index(0)
-                                .cursor_pointer()
-                                .hover(|d| d.bg(color(Role::Hover)))
-                                .focus_visible(|d| d.border_color(color(Role::Accent)))
-                                .on_click(cx.listener(move |p, e, w, cx| {
-                                    let origin = p.menu_origin(e, w, cx);
-                                    p.open_pin(&id, origin, cx)
-                                }))
-                        })
-                        .when(!enabled, |d| {
-                            d.text_color(color(Role::Disabled))
-                                .a11y_synthetic_children(|builder| {
-                                    builder.parent_node().set_disabled()
-                                })
-                        })
-                }))
-                .into_any_element(),
+            Applet::Pins if !self.layout.pins.is_empty() => {
+                let control_ready = self.control.as_ref().is_some_and(|c| c.snapshot().ok);
+                let pinned: Vec<TaskEntry> = self
+                    .unified_entries()
+                    .into_iter()
+                    .filter(|e| e.pinned)
+                    .collect();
+                let total = pinned.len();
+                let mut strip = row().gap_1().items_center();
+                for (index, entry) in pinned.into_iter().enumerate() {
+                    strip = strip.child(self.render_task_entry(
+                        "pin-launch",
+                        index,
+                        total,
+                        entry,
+                        control_ready,
+                        cx,
+                    ));
+                }
+                strip.into_any_element()
+            }
             Applet::Media => {
                 let service = self.media.as_ref()?;
                 service.snapshot().player.as_ref()?;
@@ -436,22 +844,44 @@ impl Panel {
             Applet::Notifications => {
                 let service = self.notifications.clone()?;
                 let snapshot = service.snapshot();
+                let highlight = snapshot.unread > 0 || snapshot.dnd;
                 row()
                     .gap_1()
+                    .items_center()
                     .child(
                         bd_gui::icon_button(
                             "notifications",
                             bd_gui::Icon::Bell,
-                            "Notifications",
-                            !snapshot.active.is_empty(),
+                            if snapshot.dnd {
+                                "Notifications (Do Not Disturb)"
+                            } else {
+                                "Notifications"
+                            },
+                            highlight,
                         )
                         .on_click(cx.listener(move |p, e, w, cx| {
                             let origin = p.menu_origin(e, w, cx);
                             p.notification_surfaces.open_history(&service, origin, cx)
                         })),
                     )
-                    .when(!snapshot.active.is_empty(), |d| {
-                        d.child(snapshot.active.len().to_string())
+                    .when(snapshot.unread > 0, |d| {
+                        d.child(
+                            div()
+                                .px_1()
+                                .rounded_sm()
+                                .bg(color(Role::Focus))
+                                .text_size(px(11.))
+                                .text_color(color(Role::Accent))
+                                .child(snapshot.unread.to_string()),
+                        )
+                    })
+                    .when(snapshot.unread == 0 && snapshot.dnd, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(color(Role::Muted))
+                                .child("DND"),
+                        )
                     })
                     .into_any_element()
             }
@@ -468,7 +898,7 @@ impl Panel {
                     .network
                     .is_some_and(|n| n != "Internet connected" && n != "Connected");
                 let muted = snapshot.audio.is_some_and(|a| a.muted);
-                let mut status = row().gap_1().child(
+                let mut status = row().gap_1().items_center().child(
                     bd_gui::icon_button(
                         "system-status",
                         if muted {
@@ -478,12 +908,13 @@ impl Panel {
                         } else {
                             bd_gui::Icon::Network
                         },
-                        "Sound, network & power",
+                        "Quick settings: sound, network & power",
                         network_problem,
                     )
                     .on_click(cx.listener(move |p, e, w, cx| {
                         let origin = p.menu_origin(e, w, cx);
-                        p.status_surface.open(&service, origin, cx)
+                        let notifications = p.notifications.clone();
+                        p.status_surface.open(&service, notifications, origin, cx)
                     })),
                 );
                 if network_problem && snapshot.audio.is_some() {
@@ -493,7 +924,8 @@ impl Panel {
                         bd_gui::icon_button("network-status", bd_gui::Icon::Network, network, true)
                             .on_click(cx.listener(move |p, e, w, cx| {
                                 let origin = p.menu_origin(e, w, cx);
-                                p.status_surface.open(&service, origin, cx)
+                                let notifications = p.notifications.clone();
+                                p.status_surface.open(&service, notifications, origin, cx)
                             })),
                     );
                 }
@@ -511,7 +943,10 @@ impl Panel {
             }
             Applet::Clock => action_button(
                 "clock",
-                crate::services::calendar::clock(),
+                crate::services::calendar::format_clock(
+                    self.layout.clock_24h,
+                    self.layout.clock_date,
+                ),
                 ButtonVariant::Ghost,
                 ActionAvailability::Ready,
                 cx.listener(|p, e, w, cx| {
@@ -520,12 +955,74 @@ impl Panel {
                 }),
             )
             .into_any_element(),
+            Applet::ShowDesktop => {
+                let control = self.control.as_ref()?;
+                let snap = control.snapshot();
+                if !snap.ok {
+                    return None;
+                }
+                let active = snap.show_desktop_active;
+                div()
+                    .id("show-desktop")
+                    .role(gpui::Role::Button)
+                    .aria_label(if active {
+                        "Restore windows"
+                    } else {
+                        "Show desktop"
+                    })
+                    .tab_index(0)
+                    .w(px(12.))
+                    .h(px(28.))
+                    .rounded_sm()
+                    .border_l_1()
+                    .border_color(if active {
+                        color(Role::Accent)
+                    } else {
+                        color(Role::Border)
+                    })
+                    .when(active, |d| d.bg(color(Role::Focus)))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(color(Role::Hover)))
+                    .focus_visible(|d| d.border_color(color(Role::Accent)))
+                    .tooltip(move |_, cx| {
+                        let label = if active {
+                            "Restore windows"
+                        } else {
+                            "Show desktop"
+                        };
+                        cx.new(|_| PinHint(label.into())).into()
+                    })
+                    .on_click(cx.listener(|panel, _, _, cx| {
+                        if let Some(control) = &panel.control
+                            && !control.send(crate::shell_control::Action::ShowDesktop)
+                        {
+                            eprintln!("Control busy");
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }
             _ => return None,
         })
     }
 }
 impl gpui::Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.auto_hidden && self.layout.auto_hide {
+            return div()
+                .id("panel-auto-hide-sensor")
+                .size_full()
+                .bg(color(Role::Border).opacity(0.3))
+                .on_hover(cx.listener(|panel, hovered: &bool, _, cx| {
+                    panel.pointer_over_panel = *hovered;
+                    if *hovered && !panel.replacing {
+                        panel.last_pointer_seen = Instant::now();
+                        panel.auto_hidden = false;
+                        let _ = panel.apply_layout(panel.layout.clone(), cx);
+                    }
+                }))
+                .into_any_element();
+        }
         let mut applets = row().flex_1().min_w(px(0.)).gap_2();
         for (index, applet) in self.layout.applets.iter().copied().enumerate() {
             if let Some(content) = self.render_applet(applet, cx) {
@@ -541,10 +1038,17 @@ impl gpui::Render for Panel {
             }
         }
         keyboard_group(row())
+            .id("panel-root")
             .size_full()
             .px_3()
             .bg(color(Role::Panel))
             .text_color(color(Role::Body))
+            .on_hover(cx.listener(|panel, hovered: &bool, _, _| {
+                panel.pointer_over_panel = *hovered;
+                if *hovered {
+                    panel.last_pointer_seen = Instant::now();
+                }
+            }))
             .child(
                 div()
                     .id("panel-scroll")
@@ -553,6 +1057,7 @@ impl gpui::Render for Panel {
                     .overflow_x_scroll()
                     .child(applets),
             )
+            .into_any_element()
     }
 }
 
@@ -568,7 +1073,14 @@ impl gpui::Render for PinHint {
             .child(self.0.clone())
     }
 }
-fn panel_options(layout: &Layout, reserve: bool, cx: &App) -> Option<gpui::WindowOptions> {
+fn panel_options(
+    layout: &Layout,
+    reserve: bool,
+    hidden: bool,
+    cx: &App,
+) -> Option<gpui::WindowOptions> {
+    let thickness = if hidden { 3. } else { 44. };
+    let effective_reserve = reserve && !layout.auto_hide && !hidden;
     let mut options = DesktopSurface::new(
         "org.babydragon.panel",
         DesktopRole::Panel {
@@ -577,14 +1089,17 @@ fn panel_options(layout: &Layout, reserve: bool, cx: &App) -> Option<gpui::Windo
             } else {
                 Edge::Top
             },
-            thickness: 44.,
-            reserve_space: reserve,
+            thickness,
+            reserve_space: effective_reserve,
         },
     )
     .ok()?
     .options(None)
     .ok()?;
-    if layout.presentation == Presentation::Dock {
+    if hidden {
+        options.window_background = WindowBackgroundAppearance::Transparent;
+    }
+    if layout.presentation == Presentation::Dock && !hidden {
         let width = cx
             .primary_display()
             .map(|d| f32::from(d.bounds().size.width))
@@ -748,7 +1263,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
         layout.reserve = reserve;
     }
     let bottom = layout.edge.bottom();
-    let options = panel_options(&layout, layout.reserve, cx).unwrap();
+    let options = panel_options(&layout, layout.reserve, false, cx).unwrap();
     let opening = cx.open_window(options, move |window, cx| {
         let panel_window = window.window_handle().downcast::<Panel>();
         cx.new(|cx| {
@@ -830,6 +1345,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                             );
                             panel.tray_surface.refresh(cx);
                             panel.refresh_layout(cx);
+                            panel.update_auto_hide(snapshot.as_ref(), cx);
                             panel.refresh_pin_icons();
                             cx.notify();
                         })
@@ -857,17 +1373,22 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
             let mut panel = Panel {
                 catalog,
                 activity_book,
-                surface_layout: (layout.edge, layout.presentation),
+                surface_layout: (layout.edge, layout.presentation, false),
                 layout,
                 defaults,
                 layout_store,
                 layout_review,
                 panel_window,
                 replacing: false,
+                auto_hidden: false,
+                pointer_over_panel: false,
+                last_pointer_seen: Instant::now(),
+                running_order: Vec::new(),
                 pin_theme: String::new(),
                 pin_ids: Vec::new(),
                 pin_checked: None,
-                pin_icons: Default::default(),
+                icon_resolver: None,
+                app_icons: Default::default(),
                 launcher: None,
                 opening: false,
                 tasks,
@@ -880,6 +1401,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 status_surface: Default::default(),
                 tray,
                 tray_surface: Default::default(),
+                task_menu: Default::default(),
                 osd: super::osd::Surface::new(bottom),
                 overview: Default::default(),
                 control,
