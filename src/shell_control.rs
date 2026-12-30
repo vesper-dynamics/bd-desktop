@@ -42,6 +42,10 @@ pub enum Action {
     },
     /// Toggle Show Desktop on the active workspace (minimize all or restore).
     ShowDesktop,
+    /// Request a graceful close of all native-session windows, then exit.
+    Logout,
+    /// Stop waiting for windows to close. Already closed apps are not reopened.
+    CancelLogout,
     /// Switch to one of the four virtual workspaces.
     Workspace {
         /// Zero-based workspace index.
@@ -142,6 +146,12 @@ pub struct OutputInfo {
 pub struct ControlSnapshot {
     /// Whether the request succeeded.
     pub ok: bool,
+    /// True only in the native compositor, not previews.
+    #[serde(default)]
+    pub native_session: bool,
+    /// Native logout waits for applications to close.
+    #[serde(default)]
+    pub logout_pending: bool,
     /// Active zero-based workspace.
     pub workspace: usize,
     /// Bounded list of live compositor windows.

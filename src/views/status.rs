@@ -20,6 +20,10 @@ pub(super) struct StatusView {
     panel_origin: Option<bool>,
     track: Rc<Cell<Bounds<Pixels>>>,
     armed: Option<Audio>,
+    control: Option<crate::shell_control::ShellControl>,
+    pending_power: Option<SessionAction>,
+    power_busy: bool,
+    power_notice: String,
 }
 impl StatusView {
     pub(super) fn fixture() -> Self {
@@ -29,6 +33,10 @@ impl StatusView {
             panel_origin: None,
             track: Default::default(),
             armed: None,
+            control: None,
+            pending_power: None,
+            power_busy: false,
+            power_notice: String::new(),
         }
     }
 
@@ -39,6 +47,102 @@ impl StatusView {
         });
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionAction {
+    Logout,
+    Restart,
+    Shutdown,
+}
+impl SessionAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Logout => "Log out",
+            Self::Restart => "Restart",
+            Self::Shutdown => "Shut down",
+        }
+    }
+    fn logind_methods(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Logout => None,
+            Self::Restart => Some(("CanReboot", "Reboot")),
+            Self::Shutdown => Some(("CanPowerOff", "PowerOff")),
+        }
+    }
+}
+fn power_request(action: SessionAction) -> Result<(), &'static str> {
+    use zbus::blocking::connection::Builder;
+    let conn = Builder::system()
+        .and_then(|b| b.method_timeout(std::time::Duration::from_secs(60)).build())
+        .map_err(|_| "System power service unavailable")?;
+    power_request_on(&conn, action)
+}
+fn power_request_on(
+    conn: &zbus::blocking::Connection,
+    action: SessionAction,
+) -> Result<(), &'static str> {
+    use zbus::blocking::{Proxy, fdo::DBusProxy};
+    let Some((can, method)) = action.logind_methods() else {
+        return Err("Invalid power action");
+    };
+    let bus = DBusProxy::new(conn).map_err(|_| "System power service unavailable")?;
+    let owner = bus
+        .get_name_owner("org.freedesktop.login1".try_into().unwrap())
+        .map_err(|_| "System power service unavailable")?;
+    let proxy = Proxy::new(
+        conn,
+        owner.as_str(),
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+    )
+    .map_err(|_| "System power service unavailable")?;
+    let available: String = proxy
+        .call(can, &())
+        .map_err(|_| "Could not check system power permission")?;
+    if !matches!(available.as_str(), "yes" | "challenge") {
+        return Err("System policy does not allow this power action");
+    }
+    proxy
+        .call::<_, _, ()>(method, &(true,))
+        .map_err(|_| "Power action denied or cancelled")
+}
+impl StatusView {
+    fn session_action(&mut self, action: SessionAction, cx: &mut Context<Self>) {
+        let Some(control) = self.control.as_ref().filter(|c| {
+            let s = c.snapshot();
+            s.ok && s.native_session
+        }) else {
+            return;
+        };
+        self.pending_power = None;
+        if action == SessionAction::Logout {
+            self.power_notice = if control.send(crate::shell_control::Action::Logout) {
+                "Close or save your open apps to finish logging out.".into()
+            } else {
+                "Session control unavailable.".into()
+            };
+            cx.notify();
+            return;
+        }
+        self.power_busy = true;
+        cx.spawn(async move |weak, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { power_request(action) })
+                .await;
+            let _ = weak.update(cx, |v, cx| {
+                v.power_busy = false;
+                v.power_notice = match result {
+                    Ok(()) => "Power request accepted.".into(),
+                    Err(e) => e.into(),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
 impl gpui::Render for StatusView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = self.service.snapshot();
@@ -302,9 +406,98 @@ impl gpui::Render for StatusView {
                 .child("Sound status unavailable");
         }
 
-        let content = root
-            .child(sound_card)
-            .when(!s.notice.is_empty(), |d| d.child(s.notice));
+        root = root.child(sound_card);
+        if let Some(control) = self.control.as_ref().filter(|c| {
+            let s = c.snapshot();
+            s.ok && s.native_session
+        }) {
+            let state = control.snapshot();
+            let mut power = card().p_2().flex().flex_col().gap_1().child(
+                row()
+                    .items_center()
+                    .gap_1()
+                    .child(icon_view(Icon::Power, 15., Role::Accent))
+                    .child("Session"),
+            );
+            if state.logout_pending {
+                power = power
+                    .child("Waiting for open apps to close.")
+                    .child(action_button(
+                        "cancel-logout",
+                        "Cancel logout",
+                        ButtonVariant::Secondary,
+                        ActionAvailability::Ready,
+                        cx.listener(|v, _, _, cx| {
+                            if let Some(c) = &v.control {
+                                c.send(crate::shell_control::Action::CancelLogout);
+                            }
+                            v.power_notice = "Logout cancelled.".into();
+                            cx.notify();
+                        }),
+                    ));
+            } else if let Some(pending) = self.pending_power {
+                power = power
+                    .child(if pending == SessionAction::Logout {
+                        "Close open apps and end the session?".to_owned()
+                    } else {
+                        format!("{} the computer? Save your work first.", pending.label())
+                    })
+                    .child(
+                        row()
+                            .gap_2()
+                            .child(action_button(
+                                "cancel-power",
+                                "Cancel",
+                                ButtonVariant::Secondary,
+                                ActionAvailability::Ready,
+                                cx.listener(|v, _, _, cx| {
+                                    v.pending_power = None;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(action_button(
+                                "confirm-power",
+                                pending.label(),
+                                ButtonVariant::Primary,
+                                ActionAvailability::Ready,
+                                cx.listener(move |v, _, _, cx| v.session_action(pending, cx)),
+                            )),
+                    );
+            } else {
+                let mut actions = row().gap_1();
+                for (id, action) in [
+                    ("logout", SessionAction::Logout),
+                    ("restart", SessionAction::Restart),
+                    ("shutdown", SessionAction::Shutdown),
+                ] {
+                    actions = actions.child(action_button(
+                        id,
+                        action.label(),
+                        ButtonVariant::Secondary,
+                        if self.power_busy {
+                            ActionAvailability::Busy
+                        } else {
+                            ActionAvailability::Ready
+                        },
+                        cx.listener(move |v, _, _, cx| {
+                            v.pending_power = Some(action);
+                            cx.notify();
+                        }),
+                    ));
+                }
+                power = power.child(actions);
+            }
+            if !self.power_notice.is_empty() {
+                power = power.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(color(Role::Muted))
+                        .child(self.power_notice.clone()),
+                );
+            }
+            root = root.child(power);
+        }
+        let content = root.when(!s.notice.is_empty(), |d| d.child(s.notice));
         super::popover::reveal(content, self.panel_origin, true)
     }
 }
@@ -333,6 +526,7 @@ impl StatusSurface {
         &mut self,
         service: &Handle,
         notifications: Option<NoticeHandle>,
+        control: Option<crate::shell_control::ShellControl>,
         origin: Origin,
         cx: &mut Context<super::panel::Panel>,
     ) {
@@ -344,7 +538,15 @@ impl StatusSurface {
         {
             return;
         }
-        let height = if notifications.is_some() { 300. } else { 260. };
+        let height = if notifications.is_some() { 300. } else { 260. }
+            + if control
+                .as_ref()
+                .is_some_and(|c| c.snapshot().native_session)
+            {
+                130.
+            } else {
+                0.
+            };
         let options = origin.options("org.babydragon.status", 420., height);
         let service = service.clone();
         self.opening = true;
@@ -355,6 +557,10 @@ impl StatusSurface {
                 panel_origin: Some(origin.bottom),
                 track: Default::default(),
                 armed: None,
+                control,
+                pending_power: None,
+                power_busy: false,
+                power_notice: String::new(),
             })
         });
         cx.spawn(async move |weak, cx| {
@@ -368,5 +574,50 @@ impl StatusSurface {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    struct LogindMock(Arc<AtomicUsize>);
+    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
+    impl LogindMock {
+        fn can_power_off(&self) -> &str {
+            "yes"
+        }
+        fn can_reboot(&self) -> &str {
+            "no"
+        }
+        fn power_off(&self, interactive: bool) {
+            assert!(interactive);
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+        fn reboot(&self, _interactive: bool) {
+            panic!("unpermitted reboot");
+        }
+    }
+    #[test]
+    fn private_power_backend_honors_permission_and_exact_action() {
+        let bus = crate::test_bus::TestBus::new();
+        let client = bus.connection();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let _fixture = zbus::blocking::connection::Builder::address(bus.address.as_str())
+            .unwrap()
+            .name("org.freedesktop.login1")
+            .unwrap()
+            .serve_at("/org/freedesktop/login1", LogindMock(calls.clone()))
+            .unwrap()
+            .build()
+            .unwrap();
+        assert!(power_request_on(&client, SessionAction::Restart).is_err());
+        assert!(power_request_on(&client, SessionAction::Logout).is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(power_request_on(&client, SessionAction::Shutdown), Ok(()));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }

@@ -421,7 +421,13 @@ impl Panel {
                         let origin = p.menu_origin(e, w, cx);
                         let notifications = p.notifications.clone();
                         p.close_other_popovers(Some(PopoverSlot::Status), cx);
-                        p.status_surface.open(&service, notifications, origin, cx);
+                        p.status_surface.open(
+                            &service,
+                            notifications,
+                            p.control.clone(),
+                            origin,
+                            cx,
+                        );
                     })),
             );
         }

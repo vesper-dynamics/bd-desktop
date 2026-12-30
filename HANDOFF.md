@@ -179,3 +179,12 @@ another. Real private Split smoke verified Settings initial focus/reuse,
 actual Ember typing without click, and existing calendar and notification
 behavior. Ordinary standalone preview and non-cooperating launches remain
 unchanged.
+
+## Native session controls
+Authenticated native snapshots expose a session-menu capability. Quick
+Settings requests confirmed Log out (normal close, wait, cancel), Restart
+or Shut down. Power actions use exact logind methods, permission check, and
+the running unique owner; no sudo or arbitrary commands. Private D-Bus mock
+verified permitted PowerOff and denied Reboot without host power effects.
+Nested previews never show active session controls. No lock button until
+the real locking security boundary is ready.
