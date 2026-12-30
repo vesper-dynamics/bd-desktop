@@ -74,6 +74,7 @@ pub(super) fn strip(handle: &Handle, cx: &mut Context<super::panel::Panel>) -> D
         ActionAvailability::Ready,
         cx.listener(move |p, e, w, cx| {
             let origin = p.menu_origin(e, w, cx);
+            p.close_for_tray(cx);
             p.tray_surface.open(&service, origin, cx)
         }),
     ))
@@ -145,6 +146,11 @@ pub(super) struct TraySurface {
 impl TraySurface {
     pub(super) fn is_open(&self) -> bool {
         self.handle.is_some() || self.opening
+    }
+    pub(super) fn close(&mut self, cx: &mut Context<super::panel::Panel>) {
+        if let Some(h) = self.handle.take() {
+            let _ = h.update(cx, |_, w, _| w.remove_window());
+        }
     }
     pub(super) fn refresh(&mut self, cx: &mut Context<super::panel::Panel>) {
         if let Some(h) = self.handle.take()

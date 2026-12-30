@@ -1,6 +1,6 @@
 //! Panel-origin geometry and restrained, one-shot presentation.
 //! All sizes and anchor offsets are logical pixels on the panel's output.
-use bd_gui::{DesktopRole, DesktopSurface, LogicalSize};
+use bd_gui::{DesktopRole, DesktopSurface, LogicalSize, Role, color};
 use gpui::{
     Animation, AnimationExt, App, IntoElement, Styled, Window, WindowBackgroundAppearance,
     WindowBounds, WindowKind, div, layer_shell::Anchor, prelude::*, px, size,
@@ -115,14 +115,24 @@ pub(super) fn reveal(
                 }
             })
         })
-        .child(div().relative().size_full().child(content).with_animation(
-            "panel-popover-enter",
-            Animation::new(Duration::from_millis(170)).with_easing(gpui::ease_out_quint()),
-            move |d, progress| {
-                d.top(px(if bottom { 10. } else { -10. } * (1. - progress)))
-                    .opacity(progress)
-            },
-        ))
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .rounded(px(16.))
+                .overflow_hidden()
+                .border_1()
+                .border_color(color(Role::Border).opacity(0.75))
+                .child(content)
+                .with_animation(
+                    "panel-popover-enter",
+                    Animation::new(Duration::from_millis(170)).with_easing(gpui::ease_out_quint()),
+                    move |d, progress| {
+                        d.top(px(if bottom { 10. } else { -10. } * (1. - progress)))
+                            .opacity(progress)
+                    },
+                ),
+        )
         .into_any_element()
 }
 

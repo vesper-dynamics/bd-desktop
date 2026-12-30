@@ -23,6 +23,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PopoverSlot {
+    Launcher,
+    Calendar,
+    Status,
+    Notifications,
+    Tray,
+    TaskMenu,
+    Activity,
+}
+
 /// Drag payload for reordering pinned or unpinned running taskbar entries.
 #[derive(Clone, Debug)]
 struct TaskDrag {
@@ -54,7 +65,7 @@ pub(super) struct Panel {
     layout_store: Option<Store>,
     layout_review: Review,
     panel_window: Option<WindowHandle<Panel>>,
-    surface_layout: (Placement, Presentation, bool),
+    surface_layout: (Placement, Presentation, bool, bool),
     replacing: bool,
     auto_hidden: bool,
     pointer_over_panel: bool,
@@ -79,6 +90,7 @@ pub(super) struct Panel {
     tray: Option<crate::services::tray::Handle>,
     pub(super) tray_surface: super::tray::TraySurface,
     pub(super) task_menu: TaskMenuSurface,
+    pub(super) activity_surface: super::media::ActivitySurface,
     pub(super) osd: super::osd::Surface,
     pub(super) overview: super::overview::Surface,
 }
@@ -149,6 +161,7 @@ impl Panel {
             || self.notification_surfaces.is_history_open()
             || self.status_surface.is_open()
             || self.tray_surface.is_open()
+            || self.activity_surface.is_open()
             || self.overview.is_open()
     }
 
@@ -431,8 +444,10 @@ impl Panel {
             return Ok(());
         }
         let hidden = draft.auto_hide && self.auto_hidden;
+        let rounded_glass = draft.uses_rounded_glass();
         let options = panel_options(&draft, false, hidden, cx).ok_or("Invalid panel geometry")?;
-        let reanchor = (draft.edge, draft.presentation, hidden) != self.surface_layout
+        let reanchor = (draft.edge, draft.presentation, hidden, rounded_glass)
+            != self.surface_layout
             || self.panel_window.is_none();
         self.layout = draft;
         if !self.layout.auto_hide {
@@ -442,10 +457,9 @@ impl Panel {
         if !reanchor {
             if let Some(handle) = self.panel_window {
                 let reserve = self.effective_reserve() && !hidden;
+                let zone = panel_exclusive_zone(&self.layout, reserve);
                 let any: gpui::AnyWindowHandle = handle.into();
-                let _ = any.update(cx, |_, w, _| {
-                    w.set_exclusive_zone(px(if reserve { 44. } else { 0. }))
-                });
+                let _ = any.update(cx, |_, w, _| w.set_exclusive_zone(px(zone)));
             }
             cx.notify();
             return Ok(());
@@ -470,12 +484,15 @@ impl Panel {
                         }
                         let any: gpui::AnyWindowHandle = handle.into();
                         let reserve = panel.effective_reserve() && !hidden;
-                        let _ = any.update(cx, |_, w, _| {
-                            w.set_exclusive_zone(px(if reserve { 44. } else { 0. }))
-                        });
+                        let zone = panel_exclusive_zone(&panel.layout, reserve);
+                        let _ = any.update(cx, |_, w, _| w.set_exclusive_zone(px(zone)));
                         panel.panel_window = Some(handle);
-                        panel.surface_layout =
-                            (panel.layout.edge, panel.layout.presentation, hidden);
+                        panel.surface_layout = (
+                            panel.layout.edge,
+                            panel.layout.presentation,
+                            hidden,
+                            panel.layout.uses_rounded_glass(),
+                        );
                         panel
                             .notification_surfaces
                             .set_edge(panel.layout.edge.bottom(), cx);
@@ -490,10 +507,72 @@ impl Panel {
         cx.notify();
         Ok(())
     }
+    pub(super) fn close_for_tray(&mut self, cx: &mut Context<Self>) {
+        self.close_other_popovers(Some(PopoverSlot::Tray), cx);
+    }
+
+    /// Close every bar popover except `keep` so popovers never stack on top of each other.
+    fn close_other_popovers(&mut self, keep: Option<PopoverSlot>, cx: &mut Context<Self>) {
+        if keep != Some(PopoverSlot::Launcher)
+            && let Some(handle) = self.launcher.take()
+        {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+        if keep != Some(PopoverSlot::Calendar) {
+            self.calendar.close(cx);
+        }
+        if keep != Some(PopoverSlot::Status) {
+            self.status_surface.close(cx);
+        }
+        if keep != Some(PopoverSlot::Notifications) {
+            self.notification_surfaces.close_history(cx);
+        }
+        if keep != Some(PopoverSlot::Tray) {
+            self.tray_surface.close(cx);
+        }
+        if keep != Some(PopoverSlot::TaskMenu) {
+            self.task_menu.close(cx);
+        }
+        if keep != Some(PopoverSlot::Activity) {
+            self.activity_surface.close(cx);
+        }
+    }
+
+    pub(super) fn open_activity(&mut self, origin: Origin, cx: &mut Context<Self>) {
+        self.close_other_popovers(Some(PopoverSlot::Activity), cx);
+        let media = self.media.clone();
+        self.activity_surface.open(media, origin, cx);
+    }
+
+    fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.close_other_popovers(None, cx);
+        if let Some(app) = self
+            .catalog
+            .applications
+            .iter()
+            .find(|app| app.id == "org.babydragon.settings.desktop")
+            && let Ok(spec) = &app.launch
+        {
+            if let Err(error) = spec.launch() {
+                eprintln!("Could not launch Settings: {error}");
+            }
+            return;
+        }
+        let fallback = crate::catalog::LaunchSpec {
+            program: "bd-settings".into(),
+            args: Vec::new(),
+            cwd: None,
+        };
+        if let Err(error) = fallback.launch() {
+            eprintln!("Could not launch Settings: {error}");
+        }
+    }
+
     fn open_launcher(&mut self, origin: Origin, cx: &mut Context<Self>) {
         if self.opening {
             return;
         }
+        self.close_other_popovers(Some(PopoverSlot::Launcher), cx);
         if let Some(existing) = self.launcher.take()
             && existing
                 .update(cx, |_, window, _| window.remove_window())
@@ -519,7 +598,14 @@ impl Panel {
             let _ = weak.update(cx, |panel: &mut Panel, cx| {
                 panel.opening = false;
                 match result {
-                    Ok(handle) => panel.launcher = Some(handle),
+                    Ok(handle) => {
+                        let _ = handle.update(cx, |view, window, cx| {
+                            window.activate_window();
+                            view.focus_search(window, cx);
+                        });
+                        cx.activate(true);
+                        panel.launcher = Some(handle);
+                    }
                     Err(e) => eprintln!("Launcher unavailable: {e}"),
                 };
                 cx.notify();
@@ -554,8 +640,9 @@ impl Panel {
         let running = entry.is_running();
         let minimized = entry.all_minimized();
         let count = entry.windows.len();
+        let rounded_glass = self.layout.uses_rounded_glass();
         let dock_icon_only =
-            self.layout.presentation == Presentation::Dock && icon.is_some() && entry.pinned;
+            self.layout.presentation.is_floating() && icon.is_some() && entry.pinned;
         let label = entry.button_label(if entry.pinned { 14 } else { 22 });
         let intent = entry.primary_click(control_available);
         let interactive =
@@ -593,10 +680,13 @@ impl Panel {
             .flex_none()
             .h(px(32.))
             .px_2()
-            .rounded_md()
+            .when(rounded_glass, |d| d.rounded_full().px_3())
+            .when(!rounded_glass, |d| d.rounded_md())
             .border_1()
             .border_color(if active {
                 color(Role::Accent)
+            } else if rounded_glass {
+                color(Role::Border).opacity(0.65)
             } else {
                 color(Role::Border)
             })
@@ -619,21 +709,29 @@ impl Panel {
             .when(count > 1, |d| {
                 d.child(
                     div()
-                        .px_1()
-                        .rounded_sm()
+                        .px(px(5.))
+                        .h(px(16.))
+                        .rounded_full()
                         .bg(color(Role::Focus))
+                        .border_1()
+                        .border_color(color(Role::Accent).opacity(0.6))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .text_size(px(10.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(color(Role::Accent))
                         .child(format!("{count}")),
                 )
             })
-            // Subtle conventional running indicator pill along the panel edge.
-            .when(running, |d| {
+            // Running indicator along the panel edge: single pill for one window,
+            // distinct multi-window pips when grouped so stacked windows stand out.
+            .when(running && count <= 1, |d| {
                 d.child(
                     div()
                         .absolute()
-                        .left(px(6.))
-                        .right(px(6.))
+                        .left(px(8.))
+                        .right(px(8.))
                         .bottom(px(1.))
                         .h(px(2.))
                         .rounded_full()
@@ -644,6 +742,31 @@ impl Panel {
                         } else {
                             color(Role::Muted)
                         }),
+                )
+            })
+            .when(running && count > 1, |d| {
+                let dots = count.min(4);
+                let dot_color = if active {
+                    color(Role::Accent)
+                } else if minimized {
+                    color(Role::Border)
+                } else {
+                    color(Role::Muted)
+                };
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(1.))
+                        .flex()
+                        .justify_center()
+                        .gap(px(3.))
+                        .children(
+                            (0..dots).map(move |_| {
+                                div().w(px(5.)).h(px(2.5)).rounded_full().bg(dot_color)
+                            }),
+                        ),
                 )
             })
             .tooltip(move |_, cx| {
@@ -674,6 +797,7 @@ impl Panel {
                         cx.listener(move |panel, e: &gpui::MouseDownEvent, w, cx| {
                             let origin = panel.origin_at(e.position, w, cx);
                             let control = panel.control.clone();
+                            panel.close_other_popovers(Some(PopoverSlot::TaskMenu), cx);
                             panel.task_menu.open(
                                 menu_entry.clone(),
                                 menu_icon.clone(),
@@ -710,6 +834,7 @@ impl Panel {
                             ClickIntent::ShowGroup => {
                                 let origin = panel.menu_origin(e, w, cx);
                                 let control = panel.control.clone();
+                                panel.close_other_popovers(Some(PopoverSlot::TaskMenu), cx);
                                 panel.task_menu.open(
                                     menu_entry_click.clone(),
                                     menu_icon_click.clone(),
@@ -732,17 +857,24 @@ impl Panel {
             })
     }
 
-    fn task_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn task_strip(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         use crate::shell_control::Action;
         let control = self.control.as_ref().map(|client| client.snapshot());
         let available = control.as_ref().filter(|state| state.ok);
         let control_ready = available.is_some();
         let has_pins_applet = self.layout.applets.contains(&Applet::Pins);
-        let mut strip = row().flex_1().overflow_hidden().gap_1().items_center();
+        let islands = self.layout.presentation == Presentation::Islands;
+        let mut strip = row()
+            .when(!islands, |d| d.flex_1())
+            .overflow_hidden()
+            .gap_1()
+            .items_center();
 
+        let mut has_content = false;
         if let Some(state) = available {
             let visible = visible_workspaces(self.layout.workspaces, state);
             for index in visible {
+                has_content = true;
                 strip = strip.child(div().id(("workspace", index)).child(action_button(
                     "switch",
                     format!("{}", index + 1),
@@ -778,6 +910,7 @@ impl Panel {
         let total = entries.len();
         let shown = total.min(8);
         for (index, entry) in entries.into_iter().take(shown).enumerate() {
+            has_content = true;
             strip =
                 strip.child(self.render_task_entry("task", index, total, entry, control_ready, cx));
         }
@@ -790,31 +923,49 @@ impl Panel {
             );
         }
         if self.tasks.as_ref().is_some_and(|t| t.snapshot().limited) {
+            has_content = true;
             strip = strip.child("…");
         }
-        div().flex_1().overflow_hidden().child(strip)
+        if islands && !has_content {
+            return None;
+        }
+        Some(
+            div()
+                .when(!islands, |d| d.flex_1())
+                .overflow_hidden()
+                .child(strip),
+        )
     }
 }
 impl Panel {
     fn render_applet(&self, applet: Applet, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         use gpui::IntoElement;
         Some(match applet {
-            Applet::Applications => action_button(
-                "launcher",
-                "Apps",
-                ButtonVariant::Primary,
-                if self.opening {
-                    ActionAvailability::Busy
-                } else {
-                    ActionAvailability::Ready
-                },
-                cx.listener(|panel, e, w, cx| {
-                    let origin = panel.menu_origin(e, w, cx);
-                    panel.open_launcher(origin, cx)
-                }),
-            )
-            .into_any_element(),
-            Applet::Tasks => self.task_strip(cx).into_any_element(),
+            Applet::Applications => {
+                let open = self.launcher.is_some() || self.opening;
+                row()
+                    .gap_1()
+                    .items_center()
+                    .child(
+                        bd_gui::icon_button("launcher", bd_gui::Icon::Apps, "Apps", open).on_click(
+                            cx.listener(|panel, e, w, cx| {
+                                let origin = panel.menu_origin(e, w, cx);
+                                panel.open_launcher(origin, cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        bd_gui::icon_button(
+                            "quick-settings-app",
+                            bd_gui::Icon::Settings,
+                            "Settings",
+                            false,
+                        )
+                        .on_click(cx.listener(|panel, _, _, cx| panel.open_settings(cx))),
+                    )
+                    .into_any_element()
+            }
+            Applet::Tasks => self.task_strip(cx)?.into_any_element(),
             Applet::Pins if !self.layout.pins.is_empty() => {
                 let control_ready = self.control.as_ref().is_some_and(|c| c.snapshot().ok);
                 let pinned: Vec<TaskEntry> = self
@@ -837,9 +988,9 @@ impl Panel {
                 strip.into_any_element()
             }
             Applet::Media => {
-                let service = self.media.as_ref()?;
-                service.snapshot().player.as_ref()?;
-                super::media::strip(service).into_any_element()
+                let open = self.activity_surface.is_open();
+                super::media::strip(self.media.as_ref(), &self.activity_surface.timer, open, cx)?
+                    .into_any_element()
             }
             Applet::Notifications => {
                 let service = self.notifications.clone()?;
@@ -861,6 +1012,7 @@ impl Panel {
                         )
                         .on_click(cx.listener(move |p, e, w, cx| {
                             let origin = p.menu_origin(e, w, cx);
+                            p.close_other_popovers(Some(PopoverSlot::Notifications), cx);
                             p.notification_surfaces.open_history(&service, origin, cx)
                         })),
                     )
@@ -914,6 +1066,7 @@ impl Panel {
                     .on_click(cx.listener(move |p, e, w, cx| {
                         let origin = p.menu_origin(e, w, cx);
                         let notifications = p.notifications.clone();
+                        p.close_other_popovers(Some(PopoverSlot::Status), cx);
                         p.status_surface.open(&service, notifications, origin, cx)
                     })),
                 );
@@ -925,6 +1078,7 @@ impl Panel {
                             .on_click(cx.listener(move |p, e, w, cx| {
                                 let origin = p.menu_origin(e, w, cx);
                                 let notifications = p.notifications.clone();
+                                p.close_other_popovers(Some(PopoverSlot::Status), cx);
                                 p.status_surface.open(&service, notifications, origin, cx)
                             })),
                     );
@@ -951,6 +1105,7 @@ impl Panel {
                 ActionAvailability::Ready,
                 cx.listener(|p, e, w, cx| {
                     let origin = p.menu_origin(e, w, cx);
+                    p.close_other_popovers(Some(PopoverSlot::Calendar), cx);
                     p.calendar.open(origin, cx)
                 }),
             )
@@ -1023,6 +1178,82 @@ impl gpui::Render for Panel {
                 }))
                 .into_any_element();
         }
+        let rounded_glass = self.layout.uses_rounded_glass();
+        if self.layout.presentation == Presentation::Islands {
+            struct IslandGroup {
+                id: u8,
+                has_tasks: bool,
+                items: Vec<(usize, Applet, gpui::AnyElement)>,
+            }
+            let mut groups: Vec<IslandGroup> = Vec::new();
+            for (index, applet) in self.layout.applets.iter().copied().enumerate() {
+                if let Some(content) = self.render_applet(applet, cx) {
+                    let group_id = island_group(applet);
+                    let is_tasks = applet == Applet::Tasks;
+                    if let Some(last) = groups.last_mut()
+                        && last.id == group_id
+                    {
+                        last.has_tasks |= is_tasks;
+                        last.items.push((index, applet, content));
+                    } else {
+                        groups.push(IslandGroup {
+                            id: group_id,
+                            has_tasks: is_tasks,
+                            items: vec![(index, applet, content)],
+                        });
+                    }
+                }
+            }
+            let mut islands = row()
+                .flex_1()
+                .min_w(px(0.))
+                .h_full()
+                .items_center()
+                .justify_between()
+                .gap_3();
+            for (group_index, group) in groups.into_iter().enumerate() {
+                let mut capsule = div()
+                    .id(("panel-island", group_index))
+                    .h(px(44.))
+                    .px_3()
+                    .rounded_full()
+                    .bg(color(Role::Panel).opacity(0.84))
+                    .border_1()
+                    .border_color(color(Role::Border).opacity(0.75))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(group.has_tasks, |d| {
+                        d.flex_initial().max_w(px(720.)).overflow_hidden()
+                    })
+                    .when(!group.has_tasks, |d| d.flex_none());
+                for (index, applet, content) in group.items {
+                    capsule = capsule.child(
+                        div()
+                            .id(("panel-applet", index))
+                            .when(applet == Applet::Tasks, |d| {
+                                d.flex_initial().overflow_hidden()
+                            })
+                            .when(applet != Applet::Tasks, |d| d.flex_none())
+                            .child(content),
+                    );
+                }
+                islands = islands.child(capsule);
+            }
+            return keyboard_group(row())
+                .id("panel-root")
+                .size_full()
+                .items_center()
+                .text_color(color(Role::Body))
+                .on_hover(cx.listener(|panel, hovered: &bool, _, _| {
+                    panel.pointer_over_panel = *hovered;
+                    if *hovered {
+                        panel.last_pointer_seen = Instant::now();
+                    }
+                }))
+                .child(islands)
+                .into_any_element();
+        }
         let mut applets = row().flex_1().min_w(px(0.)).gap_2();
         for (index, applet) in self.layout.applets.iter().copied().enumerate() {
             if let Some(content) = self.render_applet(applet, cx) {
@@ -1037,11 +1268,24 @@ impl gpui::Render for Panel {
                 );
             }
         }
+        let dock = self.layout.presentation == Presentation::Dock;
         keyboard_group(row())
             .id("panel-root")
             .size_full()
             .px_3()
-            .bg(color(Role::Panel))
+            .when(dock, |d| {
+                d.when(rounded_glass, |d| d.rounded_full())
+                    .when(!rounded_glass, |d| d.rounded(px(16.)))
+                    .bg(color(Role::Panel).opacity(0.86))
+                    .border_1()
+                    .border_color(color(Role::Border).opacity(0.75))
+            })
+            .when(!dock && rounded_glass, |d| {
+                d.bg(color(Role::Panel).opacity(0.88))
+                    .border_t_1()
+                    .border_color(color(Role::Border).opacity(0.65))
+            })
+            .when(!dock && !rounded_glass, |d| d.bg(color(Role::Panel)))
             .text_color(color(Role::Body))
             .on_hover(cx.listener(|panel, hovered: &bool, _, _| {
                 panel.pointer_over_panel = *hovered;
@@ -1073,13 +1317,46 @@ impl gpui::Render for PinHint {
             .child(self.0.clone())
     }
 }
+fn island_group(applet: Applet) -> u8 {
+    match applet {
+        Applet::Applications => 0,
+        Applet::Pins | Applet::Tasks | Applet::Overview => 1,
+        Applet::Media => 2,
+        Applet::Notifications
+        | Applet::Status
+        | Applet::Tray
+        | Applet::Theme
+        | Applet::Clock
+        | Applet::ShowDesktop
+        | Applet::Quit => 3,
+    }
+}
+
+fn panel_exclusive_zone(layout: &Layout, reserve: bool) -> f32 {
+    if !reserve {
+        return 0.;
+    }
+    if layout.presentation.is_floating() {
+        54.
+    } else {
+        44.
+    }
+}
+
 fn panel_options(
     layout: &Layout,
     reserve: bool,
     hidden: bool,
     cx: &App,
 ) -> Option<gpui::WindowOptions> {
-    let thickness = if hidden { 3. } else { 44. };
+    let floating = layout.presentation.is_floating();
+    let thickness = if hidden {
+        3.
+    } else if floating {
+        46.
+    } else {
+        44.
+    };
     let effective_reserve = reserve && !layout.auto_hide && !hidden;
     let mut options = DesktopSurface::new(
         "org.babydragon.panel",
@@ -1096,8 +1373,26 @@ fn panel_options(
     .ok()?
     .options(None)
     .ok()?;
-    if hidden {
+    if hidden || floating || layout.uses_rounded_glass() {
         options.window_background = WindowBackgroundAppearance::Transparent;
+    }
+    if !hidden
+        && floating
+        && let gpui::WindowKind::LayerShell(layer) = &mut options.kind
+    {
+        if effective_reserve {
+            layer.exclusive_zone = Some(px(panel_exclusive_zone(layout, true)));
+        }
+        let side = if layout.presentation == Presentation::Islands {
+            12.
+        } else {
+            0.
+        };
+        layer.margin = Some(if layout.edge.bottom() {
+            (px(0.), px(side), px(8.), px(side))
+        } else {
+            (px(8.), px(side), px(0.), px(side))
+        });
     }
     if layout.presentation == Presentation::Dock && !hidden {
         let width = cx
@@ -1107,7 +1402,7 @@ fn panel_options(
         let width = (width - 24.).clamp(300., 920.);
         options.window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds {
             origin: gpui::point(px(0.), px(0.)),
-            size: gpui::size(px(width), px(44.)),
+            size: gpui::size(px(width), px(thickness)),
         }));
         if let gpui::WindowKind::LayerShell(layer) = &mut options.kind {
             layer.anchor = if layout.edge.bottom() {
@@ -1344,6 +1639,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                                 cx,
                             );
                             panel.tray_surface.refresh(cx);
+                            panel.activity_surface.refresh(cx);
                             panel.refresh_layout(cx);
                             panel.update_auto_hide(snapshot.as_ref(), cx);
                             panel.refresh_pin_icons();
@@ -1373,7 +1669,12 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
             let mut panel = Panel {
                 catalog,
                 activity_book,
-                surface_layout: (layout.edge, layout.presentation, false),
+                surface_layout: (
+                    layout.edge,
+                    layout.presentation,
+                    false,
+                    layout.uses_rounded_glass(),
+                ),
                 layout,
                 defaults,
                 layout_store,
@@ -1402,6 +1703,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 tray,
                 tray_surface: Default::default(),
                 task_menu: Default::default(),
+                activity_surface: Default::default(),
                 osd: super::osd::Surface::new(bottom),
                 overview: Default::default(),
                 control,

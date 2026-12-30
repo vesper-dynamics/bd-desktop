@@ -62,13 +62,10 @@ impl gpui::Render for StatusView {
                     .justify_between()
                     .items_center()
                     .child(section_label("Quick settings"))
-                    .child(action_button(
-                        "close-status",
-                        "Close",
-                        ButtonVariant::Secondary,
-                        ActionAvailability::Ready,
-                        |_, w, _| w.remove_window(),
-                    )),
+                    .child(
+                        bd_gui::icon_button("close-status", Icon::Close, "Close", false)
+                            .on_click(|_, w, _| w.remove_window()),
+                    ),
             )
             // Cohesive status cards for network and power (read-only observations).
             .child(
@@ -312,6 +309,11 @@ pub(super) struct StatusSurface {
 impl StatusSurface {
     pub(super) fn is_open(&self) -> bool {
         self.handle.is_some() || self.opening
+    }
+    pub(super) fn close(&mut self, cx: &mut Context<super::panel::Panel>) {
+        if let Some(h) = self.handle.take() {
+            let _ = h.update(cx, |_, w, _| w.remove_window());
+        }
     }
     pub(super) fn refresh(&mut self, cx: &mut Context<super::panel::Panel>) {
         if let Some(h) = self.handle.take()

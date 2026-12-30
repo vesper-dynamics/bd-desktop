@@ -30,7 +30,11 @@ impl gpui::Render for ServicePreview {
             .p_3()
             .gap_2()
             .bg(bd_gui::canvas_bg())
-            .child(div().h(px(44.)).child(super::media::strip(&self.media)))
+            .child(
+                div()
+                    .h(px(44.))
+                    .child(super::media::preview_strip(&self.media)),
+            )
             .child(
                 bd_gui::row()
                     .flex_1()

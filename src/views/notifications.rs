@@ -205,7 +205,7 @@ impl gpui::Render for HistoryView {
                             .gap_1()
                             .child(action_button(
                                 "toggle-dnd",
-                                if dnd { "DND on" } else { "Do Not Disturb" },
+                                "Do Not Disturb",
                                 if dnd {
                                     ButtonVariant::Primary
                                 } else {
@@ -216,13 +216,15 @@ impl gpui::Render for HistoryView {
                                     dnd_service.send(Action::SetDnd(!dnd));
                                 },
                             ))
-                            .child(action_button(
-                                "close-history",
-                                "Close",
-                                ButtonVariant::Secondary,
-                                ActionAvailability::Ready,
-                                |_, w, _| w.remove_window(),
-                            )),
+                            .child(
+                                bd_gui::icon_button(
+                                    "close-history",
+                                    bd_gui::Icon::Close,
+                                    "Close",
+                                    false,
+                                )
+                                .on_click(|_, w, _| w.remove_window()),
+                            ),
                     ),
             )
             .when(dnd, |d| {
@@ -401,6 +403,11 @@ impl Surfaces {
             && handle.update(cx, |_, _, cx| cx.notify()).is_ok()
         {
             self.history = Some(handle);
+        }
+    }
+    pub(super) fn close_history(&mut self, cx: &mut Context<super::panel::Panel>) {
+        if let Some(handle) = self.history.take() {
+            let _ = handle.update(cx, |_, w, _| w.remove_window());
         }
     }
     pub(super) fn open_history(

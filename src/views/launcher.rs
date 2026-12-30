@@ -18,6 +18,7 @@ pub struct LauncherView {
     scroll: UniformListScrollHandle,
     allow_launch: bool,
     single_enter: bool,
+    grid_mode: bool,
     icons: std::collections::BTreeMap<String, std::path::PathBuf>,
     icon_theme: String,
 }
@@ -45,6 +46,12 @@ impl LauncherView {
         });
         let focus = search.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
+        cx.observe_window_activation(window, |view, window, cx| {
+            if window.is_window_active() {
+                view.focus_search(window, cx);
+            }
+        })
+        .detach();
         cx.observe(&search, |view, field, cx| {
             view.state.search(field.read(cx).text());
             view.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
@@ -82,9 +89,14 @@ impl LauncherView {
             scroll: UniformListScrollHandle::new(),
             allow_launch,
             single_enter,
+            grid_mode: false,
             icons,
             icon_theme,
         }
+    }
+    pub(super) fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.search.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
     }
     pub(super) fn with_panel_origin(mut self, bottom: bool) -> Self {
         self.panel_origin = Some(bottom);
@@ -146,8 +158,9 @@ impl LauncherView {
                 }
             }
             "enter" if self.search.read(cx).focus_handle(cx).is_focused(window) => {
-                if !event.is_held && self.state.enter(self.single_enter) {
-                    self.launch(cx);
+                let direct = self.single_enter || self.panel_origin.is_some();
+                if !event.is_held && self.state.enter(direct) {
+                    self.launch(window, cx);
                 }
             }
             "escape" if !event.is_held => {
@@ -166,15 +179,21 @@ impl LauncherView {
         cx.stop_propagation();
         cx.notify();
     }
-    fn launch(&mut self, cx: &mut Context<Self>) {
+    fn launch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.allow_launch {
             return;
         }
         if let Some(preview) = self.state.take_launch() {
-            self.status = match preview.command.launch() {
-                Ok(()) => format!("Started {}", preview.name),
-                Err(e) => format!("Could not launch {}: {e}", preview.name),
-            };
+            match preview.command.launch() {
+                Ok(()) => {
+                    self.status = format!("Started {}", preview.name);
+                    if self.panel_origin.is_some() {
+                        window.remove_window();
+                        return;
+                    }
+                }
+                Err(e) => self.status = format!("Could not launch {}: {e}", preview.name),
+            }
             cx.notify();
         }
     }
@@ -236,13 +255,47 @@ impl gpui::Render for LauncherView {
                                     )),
                             ),
                     )
-                    .child(action_button(
-                        "close-launcher",
-                        "Close",
-                        ButtonVariant::Secondary,
-                        ActionAvailability::Ready,
-                        |_, window, _| window.remove_window(),
-                    )),
+                    .child(
+                        row()
+                            .gap_1()
+                            .child(
+                                bd_gui::icon_button(
+                                    "launcher-view-list",
+                                    bd_gui::Icon::ViewList,
+                                    "List view",
+                                    !self.grid_mode,
+                                )
+                                .on_click(cx.listener(
+                                    |v, _, _, cx| {
+                                        v.grid_mode = false;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                bd_gui::icon_button(
+                                    "launcher-view-grid",
+                                    bd_gui::Icon::GridView,
+                                    "Grid view",
+                                    self.grid_mode,
+                                )
+                                .on_click(cx.listener(
+                                    |v, _, _, cx| {
+                                        v.grid_mode = true;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                bd_gui::icon_button(
+                                    "close-launcher",
+                                    bd_gui::Icon::Close,
+                                    "Close",
+                                    false,
+                                )
+                                .on_click(|_, window, _| window.remove_window()),
+                            ),
+                    ),
             )
             .child(self.search.clone())
             .when(!categories.is_empty(), |view| {
@@ -283,134 +336,222 @@ impl gpui::Render for LauncherView {
             .when_some(self.state.error.as_ref(), |view, error| {
                 view.child(banner(error.clone(), Role::Error))
             })
-            .child(
-                div().flex_1().min_h(px(80.)).child(
-                    uniform_list(
-                        "applications",
-                        self.state.visible.len(),
-                        move |range, _, cx| {
-                            let view = host.read(cx);
-                            range
-                                .map(|row_index| {
-                                    let index = view.state.visible[row_index];
-                                    let app = &view.state.catalog.applications[index];
-                                    let is_pinned = view.state.pinned.contains(&app.id);
-                                    let clicked = host.clone();
-                                    let row_click = host.clone();
-                                    let launchable = app.launch.is_ok();
-                                    div()
-                                        .id(("application-row", index))
-                                        // UniformList lays items out as individual roots;
-                                        // explicitly fill the viewport rather than measuring
-                                        // each row at its own intrinsic content width.
-                                        .w_full()
-                                        .h(px(42.))
-                                        .rounded_md()
-                                        .when(view.state.selected == Some(row_index), |d| {
-                                            d.bg(color(Role::Raised))
-                                        })
-                                        .hover(|d| d.bg(color(Role::Hover)))
-                                        .px_2()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .on_click(move |event, _, cx| {
-                                            row_click.update(cx, |view, cx| {
-                                                view.state.selected = Some(row_index);
-                                                if event.click_count() >= 2 && launchable {
-                                                    view.state.preview(index);
+            .child(div().flex_1().min_h(px(80.)).child(if self.grid_mode {
+                let mut grid = div()
+                    .id("applications-grid")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_wrap()
+                    .content_start()
+                    .gap_2();
+                for (row_index, &index) in self.state.visible.iter().enumerate() {
+                    let app = &self.state.catalog.applications[index];
+                    let launchable = app.launch.is_ok();
+                    let selected = self.state.selected == Some(row_index);
+                    let tile_click = host.clone();
+                    grid = grid.child(
+                        div()
+                            .id(("application-tile", index))
+                            .w(px(116.))
+                            .h(px(88.))
+                            .p_2()
+                            .rounded(bd_gui::Shape::md())
+                            .border_1()
+                            .border_color(if selected {
+                                color(Role::Accent)
+                            } else {
+                                color(Role::Border).opacity(0.0)
+                            })
+                            .when(selected, |d| d.bg(color(Role::Focus)))
+                            .when(!selected, |d| d.hover(|h| h.bg(color(Role::Hover))))
+                            .cursor_pointer()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_1()
+                            .on_click(move |_, window, cx| {
+                                tile_click.update(cx, |view, cx| {
+                                    view.state.selected = Some(row_index);
+                                    if launchable {
+                                        view.state.preview(index);
+                                        if view.allow_launch {
+                                            view.launch(window, cx);
+                                            return;
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            })
+                            .child(
+                                div()
+                                    .w(px(32.))
+                                    .h(px(32.))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        if let Some(icon) =
+                                            app.icon.as_ref().and_then(|name| self.icons.get(name))
+                                        {
+                                            gpui::img(icon.clone()).size(px(32.)).into_any_element()
+                                        } else {
+                                            bd_gui::icon_view(bd_gui::Icon::Apps, 24., Role::Muted)
+                                                .into_any_element()
+                                        },
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_center()
+                                    .text_size(px(12.))
+                                    .truncate()
+                                    .child(SharedString::from(app.name.clone())),
+                            ),
+                    );
+                }
+                grid.into_any_element()
+            } else {
+                uniform_list(
+                    "applications",
+                    self.state.visible.len(),
+                    move |range, _, cx| {
+                        let view = host.read(cx);
+                        range
+                            .map(|row_index| {
+                                let index = view.state.visible[row_index];
+                                let app = &view.state.catalog.applications[index];
+                                let is_pinned = view.state.pinned.contains(&app.id);
+                                let clicked = host.clone();
+                                let row_click = host.clone();
+                                let launchable = app.launch.is_ok();
+                                let selected = view.state.selected == Some(row_index);
+                                div()
+                                    .id(("application-row", index))
+                                    // UniformList lays items out as individual roots;
+                                    // explicitly fill the viewport rather than measuring
+                                    // each row at its own intrinsic content width.
+                                    .w_full()
+                                    .h(px(44.))
+                                    .rounded(bd_gui::Shape::md())
+                                    .border_1()
+                                    .border_color(if selected {
+                                        color(Role::Accent)
+                                    } else {
+                                        color(Role::Border).opacity(0.0)
+                                    })
+                                    .when(selected, |d| d.bg(color(Role::Focus)))
+                                    .when(!selected, |d| d.hover(|h| h.bg(color(Role::Hover))))
+                                    .px_2()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .on_click(move |_, window, cx| {
+                                        row_click.update(cx, |view, cx| {
+                                            view.state.selected = Some(row_index);
+                                            if launchable {
+                                                view.state.preview(index);
+                                                if view.allow_launch {
+                                                    view.launch(window, cx);
+                                                    return;
                                                 }
-                                                cx.notify();
-                                            });
-                                        })
-                                        .child(
-                                            div()
-                                                .w(px(24.))
-                                                .h(px(24.))
-                                                .flex_none()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(
-                                                    if let Some(icon) = app
-                                                        .icon
-                                                        .as_ref()
-                                                        .and_then(|name| view.icons.get(name))
-                                                    {
-                                                        gpui::img(icon.clone())
-                                                            .size(px(24.))
-                                                            .into_any_element()
-                                                    } else {
+                                            }
+                                            cx.notify();
+                                        });
+                                    })
+                                    .child(
+                                        div()
+                                            .w(px(24.))
+                                            .h(px(24.))
+                                            .flex_none()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                if let Some(icon) = app
+                                                    .icon
+                                                    .as_ref()
+                                                    .and_then(|name| view.icons.get(name))
+                                                {
+                                                    gpui::img(icon.clone())
+                                                        .size(px(24.))
+                                                        .into_any_element()
+                                                } else {
+                                                    bd_gui::icon_view(
+                                                        bd_gui::Icon::Apps,
+                                                        18.,
+                                                        Role::Muted,
+                                                    )
+                                                    .into_any_element()
+                                                },
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .overflow_hidden()
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                row()
+                                                    .gap_1()
+                                                    .items_center()
+                                                    .child(
                                                         div()
+                                                            .truncate()
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .child(SharedString::from(match &app
+                                                                .launch
+                                                            {
+                                                                Ok(_) => app.name.clone(),
+                                                                Err(reason) => {
+                                                                    format!(
+                                                                        "{} · {reason}",
+                                                                        app.name
+                                                                    )
+                                                                }
+                                                            })),
+                                                    )
+                                                    .when(is_pinned, |r| {
+                                                        r.child(
+                                                            div()
+                                                                .px_1()
+                                                                .rounded_full()
+                                                                .bg(color(Role::Focus))
+                                                                .text_size(px(10.))
+                                                                .text_color(color(Role::Accent))
+                                                                .child("Pinned"),
+                                                        )
+                                                    }),
+                                            )
+                                            .when(
+                                                !app.generic_name.is_empty()
+                                                    || !app.comment.is_empty(),
+                                                |name| {
+                                                    name.child(
+                                                        div()
+                                                            .text_size(px(11.))
                                                             .text_color(color(Role::Muted))
-                                                            .child("◇")
-                                                            .into_any_element()
-                                                    },
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w(px(0.))
-                                                .overflow_hidden()
-                                                .flex()
-                                                .flex_col()
-                                                .child(
-                                                    row()
-                                                        .gap_1()
-                                                        .items_center()
-                                                        .child(
-                                                            div()
-                                                                .truncate()
-                                                                .font_weight(
-                                                                    gpui::FontWeight::MEDIUM,
-                                                                )
-                                                                .child(SharedString::from(
-                                                                    match &app.launch {
-                                                                        Ok(_) => app.name.clone(),
-                                                                        Err(reason) => {
-                                                                            format!(
-                                                                                "{} · {reason}",
-                                                                                app.name
-                                                                            )
-                                                                        }
-                                                                    },
-                                                                )),
-                                                        )
-                                                        .when(is_pinned, |r| {
-                                                            r.child(
-                                                                div()
-                                                                    .px_1()
-                                                                    .rounded_sm()
-                                                                    .bg(color(Role::Focus))
-                                                                    .text_size(px(10.))
-                                                                    .text_color(color(Role::Accent))
-                                                                    .child("Pinned"),
-                                                            )
-                                                        }),
-                                                )
-                                                .when(
-                                                    !app.generic_name.is_empty()
-                                                        || !app.comment.is_empty(),
-                                                    |name| {
-                                                        name.child(
-                                                            div()
-                                                                .text_size(px(11.))
-                                                                .text_color(color(Role::Muted))
-                                                                .truncate()
-                                                                .child(SharedString::from(
-                                                                    if app.generic_name.is_empty() {
-                                                                        app.comment.clone()
-                                                                    } else {
-                                                                        app.generic_name.clone()
-                                                                    },
-                                                                )),
-                                                        )
-                                                    },
-                                                ),
-                                        )
-                                        .child(action_button(
+                                                            .truncate()
+                                                            .child(SharedString::from(
+                                                                if app.generic_name.is_empty() {
+                                                                    app.comment.clone()
+                                                                } else {
+                                                                    app.generic_name.clone()
+                                                                },
+                                                            )),
+                                                    )
+                                                },
+                                            ),
+                                    )
+                                    .when(!view.allow_launch, |d| {
+                                        d.child(action_button(
                                             "preview",
                                             "Preview",
                                             ButtonVariant::Secondary,
@@ -426,14 +567,15 @@ impl gpui::Render for LauncherView {
                                                 });
                                             },
                                         ))
-                                })
-                                .collect()
-                        },
-                    )
-                    .track_scroll(&self.scroll)
-                    .size_full(),
-                ),
-            )
+                                    })
+                            })
+                            .collect()
+                    },
+                )
+                .track_scroll(&self.scroll)
+                .size_full()
+                .into_any_element()
+            }))
             .when_some(self.state.pending.as_ref(), |view, pending| {
                 view.child(
                     card()
@@ -465,7 +607,7 @@ impl gpui::Render for LauncherView {
                                     } else {
                                         ActionAvailability::Disabled
                                     },
-                                    cx.listener(|view, _, _, cx| view.launch(cx)),
+                                    cx.listener(|view, _, window, cx| view.launch(window, cx)),
                                 )),
                         ),
                 )

@@ -370,7 +370,13 @@ impl gpui::Render for LayoutView {
             .child(
                 row()
                     .gap_2()
-                    .child("Placement")
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(92.))
+                            .text_color(color(Role::Muted))
+                            .child("Placement"),
+                    )
                     .children(
                         [Placement::Top, Placement::Bottom]
                             .into_iter()
@@ -391,20 +397,26 @@ impl gpui::Render for LayoutView {
                                     }),
                                 ))
                             }),
+                    ),
+            )
+            .child(
+                row()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(92.))
+                            .text_color(color(Role::Muted))
+                            .child("Style"),
                     )
-                    .child("Style")
                     .children(
-                        [Presentation::Panel, Presentation::Dock]
+                        Presentation::ALL
                             .into_iter()
                             .enumerate()
                             .map(|(index, style)| {
                                 div().id(("style", index)).child(action_button(
                                     "choose-style",
-                                    if style == Presentation::Panel {
-                                        "Panel"
-                                    } else {
-                                        "Dock"
-                                    },
+                                    style.label(),
                                     if self.draft.presentation == style {
                                         ButtonVariant::Primary
                                     } else {
@@ -417,14 +429,21 @@ impl gpui::Render for LayoutView {
                                     }),
                                 ))
                             }),
+                    ),
+            )
+            .child(
+                row()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(92.))
+                            .text_color(color(Role::Muted))
+                            .child("Behavior"),
                     )
                     .child(action_button(
                         "reserve",
-                        if self.draft.reserve {
-                            "Reserve edge on"
-                        } else {
-                            "Reserve edge off"
-                        },
+                        "Reserve edge",
                         if self.draft.reserve && !self.draft.auto_hide {
                             ButtonVariant::Primary
                         } else {
@@ -438,11 +457,7 @@ impl gpui::Render for LayoutView {
                     ))
                     .child(action_button(
                         "auto-hide",
-                        if self.draft.auto_hide {
-                            "Auto-hide on"
-                        } else {
-                            "Auto-hide off"
-                        },
+                        "Auto-hide",
                         if self.draft.auto_hide {
                             ButtonVariant::Primary
                         } else {
@@ -453,12 +468,42 @@ impl gpui::Render for LayoutView {
                             v.draft.auto_hide = !v.draft.auto_hide;
                             cx.notify()
                         }),
-                    )),
+                    ))
+                    .when(self.draft.presentation != Presentation::Islands, |r| {
+                        r.child(action_button(
+                            "rounded-glass",
+                            "Rounded glass",
+                            if self.draft.rounded {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Secondary
+                            },
+                            ActionAvailability::Ready,
+                            cx.listener(|v, _, _, cx| {
+                                v.draft.rounded = !v.draft.rounded;
+                                cx.notify()
+                            }),
+                        ))
+                    })
+                    .when(self.draft.presentation == Presentation::Islands, |r| {
+                        r.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(color(Role::Muted))
+                                .child("Rounded glass always active for Islands"),
+                        )
+                    }),
             )
             .child(
                 row()
                     .gap_2()
-                    .child("Workspaces")
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(92.))
+                            .text_color(color(Role::Muted))
+                            .child("Workspaces"),
+                    )
                     .children((1..=4).map(|count| {
                         div().id(("workspace-count", count)).child(action_button(
                             "count",
@@ -474,8 +519,18 @@ impl gpui::Render for LayoutView {
                                 cx.notify();
                             }),
                         ))
-                    }))
-                    .child("Clock")
+                    })),
+            )
+            .child(
+                row()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(92.))
+                            .text_color(color(Role::Muted))
+                            .child("Clock"),
+                    )
                     .child(action_button(
                         "clock-24h",
                         if self.draft.clock_24h {

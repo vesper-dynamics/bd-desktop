@@ -19,6 +19,22 @@ impl Placement {
 pub(crate) enum Presentation {
     Panel,
     Dock,
+    Islands,
+}
+impl Presentation {
+    pub const ALL: [Self; 3] = [Self::Panel, Self::Dock, Self::Islands];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Panel => "Panel",
+            Self::Dock => "Dock",
+            Self::Islands => "Islands",
+        }
+    }
+
+    pub fn is_floating(self) -> bool {
+        matches!(self, Self::Dock | Self::Islands)
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -105,6 +121,9 @@ pub(crate) struct Layout {
     /// Optional date formatting shown alongside the clock.
     #[serde(default)]
     pub clock_date: DateFormat,
+    /// Use rounded glass pills and softer corners inspired by Smooth.
+    #[serde(default)]
+    pub rounded: bool,
 }
 impl Layout {
     pub fn defaults(bottom: bool, reserve: bool) -> Self {
@@ -126,7 +145,11 @@ impl Layout {
             auto_hide: false,
             clock_24h: true,
             clock_date: DateFormat::None,
+            rounded: false,
         }
+    }
+    pub fn uses_rounded_glass(&self) -> bool {
+        self.rounded || self.presentation == Presentation::Islands
     }
     pub fn validate(&self) -> bool {
         self.version == 1
@@ -224,5 +247,20 @@ mod tests {
         assert!(layout.validate());
         layout.applets.push(Applet::Tray);
         assert!(!layout.validate());
+    }
+    #[test]
+    fn islands_and_rounded_glass_serialize_and_validate() {
+        let mut layout = Layout::defaults(true, true);
+        assert!(!layout.uses_rounded_glass());
+        layout.presentation = Presentation::Islands;
+        assert!(layout.presentation.is_floating());
+        assert!(layout.uses_rounded_glass());
+        assert!(layout.validate());
+        let json = serde_json::to_string(&layout).unwrap();
+        let parsed: Layout = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, layout);
+        layout.presentation = Presentation::Panel;
+        layout.rounded = true;
+        assert!(layout.uses_rounded_glass());
     }
 }

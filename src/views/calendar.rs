@@ -204,13 +204,10 @@ impl gpui::Render for Calendar {
                             this.select(now, cx);
                         }),
                     ))
-                    .child(action_button(
-                        "close-calendar",
-                        "Close",
-                        ButtonVariant::Secondary,
-                        ActionAvailability::Ready,
-                        |_, w, _| w.remove_window(),
-                    )),
+                    .child(
+                        bd_gui::icon_button("close-calendar", bd_gui::Icon::Close, "Close", false)
+                            .on_click(|_, w, _| w.remove_window()),
+                    ),
             );
         super::popover::reveal(content, self.panel_origin, true)
     }
@@ -225,6 +222,12 @@ pub(super) struct CalendarSurface {
 impl CalendarSurface {
     pub(super) fn is_open(&self) -> bool {
         self.handle.is_some() || self.opening
+    }
+
+    pub(super) fn close(&mut self, cx: &mut Context<super::panel::Panel>) {
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.update(cx, |_, w, _| w.remove_window());
+        }
     }
 
     pub(super) fn prune(&mut self, cx: &mut Context<super::panel::Panel>) {

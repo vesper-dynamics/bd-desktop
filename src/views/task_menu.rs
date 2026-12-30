@@ -449,6 +449,13 @@ impl TaskMenuSurface {
         self.handle.is_some() || self.opening
     }
 
+    pub(super) fn close(&mut self, cx: &mut Context<super::panel::Panel>) {
+        self.active_key = None;
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.update(cx, |_, w, _| w.remove_window());
+        }
+    }
+
     pub(super) fn prune(&mut self, cx: &mut Context<super::panel::Panel>) {
         if let Some(handle) = self.handle
             && handle.update(cx, |_, _, _| {}).is_err()
