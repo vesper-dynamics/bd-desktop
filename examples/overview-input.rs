@@ -119,6 +119,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::thread::sleep(Duration::from_millis(45));
             }
         }
+        "drag" if daily_fixture => {
+            let coordinates: Vec<f64> = std::env::args()
+                .skip(2)
+                .map(|v| v.parse::<f64>().unwrap())
+                .collect();
+            assert_eq!(coordinates.len(), 4);
+            let (x, y, ex, ey) = (
+                coordinates[0],
+                coordinates[1],
+                coordinates[2],
+                coordinates[3],
+            );
+            for (x, y) in [(x, y), (ex, ey)] {
+                assert!((0.0..1440.).contains(&x) && (0.0..900.).contains(&y));
+            }
+            input.pointer_motion_absolute(x, y);
+            q.roundtrip(&mut state)?;
+            std::thread::sleep(Duration::from_millis(70));
+            input.button(272, 1);
+            q.roundtrip(&mut state)?;
+            std::thread::sleep(Duration::from_millis(100));
+            for i in 1..=12 {
+                let t = f64::from(i) / 12.;
+                input.pointer_motion_absolute(x + (ex - x) * t, y + (ey - y) * t);
+                q.roundtrip(&mut state)?;
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            input.button(272, 0);
+            q.roundtrip(&mut state)?;
+        }
         "click" | "right_click" | "motion" if layout_fixture || daily_fixture => {
             let x = std::env::args().nth(2).ok_or("x")?.parse::<f64>()?;
             let y = std::env::args().nth(3).ok_or("y")?.parse::<f64>()?;

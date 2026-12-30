@@ -249,6 +249,44 @@ if split:
     control({"kind": "close", "id": reopened[0]["id"]})
     wait(lambda: not snapshot()["windows"], "Settings closed again")
     print("PASS single Settings window; dock/gear reuse, restore and relaunch", flush=True)
+    # Pointer snap and restore using the actual GPUI drag handle.
+    click(1243, 26)
+    win = wait(lambda: next((w for w in snapshot()["windows"] if w.get("committed_geometry") and w["active"]),None), "Settings ready to drag")
+    wid=win["id"]
+    original=win["committed_geometry"]
+    def drag_header(window, x, y):
+        g=window["committed_geometry"]
+        key("drag", g["x"]+min(g["width"]//2,200)+offset[0], g["y"]+20+offset[1], x+offset[0], y+offset[1])
+    drag_header(win,1278,2)
+    snapped=wait(lambda: next((w for w in snapshot()["windows"] if w["id"]==wid and w["placement"]=="top-right"),None), "top-right snap")
+    zone=snapshot()["work_area"]
+    assert snapped["geometry"]["width"] == zone["width"]-zone["width"]//2, snapped
+    assert snapped["geometry"]["height"] == zone["height"]//2, snapped
+    wait(lambda: snapshot()["windows"][0]["committed_geometry"]["width"]==snapped["geometry"]["width"], "snapped buffer resized")
+    snapped=snapshot()["windows"][0]
+    drag_header(snapped,620,380)
+    restored=wait(lambda: next((w for w in snapshot()["windows"] if w["id"]==wid and w["placement"]=="floating" and w.get("committed_geometry",{}).get("width")==original["width"]),None), "drag out restores original width")
+    assert restored["committed_geometry"]["height"]==original["height"],restored
+    print("PASS corner snap plus drag-out restore, actual GPUI input", flush=True)
+    # Restart only the real shell child. The ordinary application and the
+    # authenticated control endpoint must survive.
+    import signal
+    def shell_pid():
+        for child in pathlib.Path(f"/proc/{os.environ['COMPPID']}/task/{os.environ['COMPPID']}/children").read_text().split():
+            try:
+                content=pathlib.Path(f"/proc/{child}/environ").read_bytes()
+            except OSError:
+                continue
+            if b"BD_CONTROL_TOKEN=" in content:
+                return int(child)
+    prev=wait(shell_pid,"old shell process")
+    os.kill(prev,signal.SIGTERM)
+    wait(lambda: (pid:=shell_pid()) and pid!=prev,"new shell process")
+    wait(lambda: snapshot()["mapped_layers"]==base,"shell layers restored")
+    assert [w["id"] for w in snapshot()["windows"]]==[wid]
+    control({"kind":"close","id":wid})
+    wait(lambda:not snapshot()["windows"],"existing app closed after restart")
+    print("PASS shell automatically restarted; ordinary app survived",flush=True)
     # Real app projection on the isolated bus. The mini appears separately from the app dock.
     fixture = subprocess.Popen(["python3", os.environ["ROOT"] + "/scripts/split-media-fixture.py"], env=nested)
     try:

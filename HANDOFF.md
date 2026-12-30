@@ -188,3 +188,11 @@ the running unique owner; no sudo or arbitrary commands. Private D-Bus mock
 verified permitted PowerOff and denied Reboot without host power effects.
 Nested previews never show active session controls. No lock button until
 the real locking security boundary is ready.
+
+## Local working-day iteration
+No GitHub pushes or new packages until explicitly requested. The split smoke now
+exercises actual GPUI corner snapping and drag-out, automatic shell
+replacement with an unchanged ordinary window, and prior terminal focus,
+media/calendar and Settings lifecycle behavior. Session backend is isolated
+in services/session.rs. Real Lock action appears only when the native
+compositor reports an installed explicitly enabled trusted PAM provider.

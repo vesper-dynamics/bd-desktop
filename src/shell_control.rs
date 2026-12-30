@@ -46,6 +46,8 @@ pub enum Action {
     Logout,
     /// Stop waiting for windows to close. Already closed apps are not reopened.
     CancelLogout,
+    /// Request the verified native session locker.
+    Lock,
     /// Switch to one of the four virtual workspaces.
     Workspace {
         /// Zero-based workspace index.
@@ -152,6 +154,15 @@ pub struct ControlSnapshot {
     /// Native logout waits for applications to close.
     #[serde(default)]
     pub logout_pending: bool,
+    /// Real native locker is configured and installed.
+    #[serde(default)]
+    pub lock_available: bool,
+    /// A lock provider is starting; not yet locked.
+    #[serde(default)]
+    pub lock_starting: bool,
+    /// Actual locker startup failure, when present.
+    #[serde(default)]
+    pub lock_notice: Option<String>,
     /// Active zero-based workspace.
     pub workspace: usize,
     /// Bounded list of live compositor windows.
