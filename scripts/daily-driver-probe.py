@@ -213,6 +213,30 @@ if split:
     click(640, 400)
     wait(lambda: snapshot()["mapped_layers"] == base, "quick settings dismissed by outside click")
     print("PASS app drawer and quick settings have independent anchors", flush=True)
+    # Real Settings lifecycle: repeated entry points reuse one process/window.
+    click(1243, 26)
+    click(1243, 26)
+    opened = wait(lambda: snapshot()["windows"], "Settings mapped")
+    assert len(opened) == 1, opened
+    settings_id = opened[0]["id"]
+    click(1243, 26)
+    click(712, panel_y)
+    time.sleep(.6)
+    assert [w["id"] for w in snapshot()["windows"]] == [settings_id]
+    control({"kind": "minimize", "id": settings_id})
+    wait(lambda: snapshot()["windows"][0]["minimized"], "Settings minimized")
+    click(1243, 26)
+    wait(lambda: snapshot()["windows"][0]["active"] and not snapshot()["windows"][0]["minimized"], "Settings restored")
+    assert [w["id"] for w in snapshot()["windows"]] == [settings_id]
+    control({"kind": "close", "id": settings_id})
+    wait(lambda: not snapshot()["windows"], "Settings closed")
+    time.sleep(.5)
+    click(1243, 26)
+    reopened = wait(lambda: snapshot()["windows"], "Settings reopened")
+    assert len(reopened) == 1 and reopened[0]["id"] != settings_id, reopened
+    control({"kind": "close", "id": reopened[0]["id"]})
+    wait(lambda: not snapshot()["windows"], "Settings closed again")
+    print("PASS single Settings window; dock/gear reuse, restore and relaunch", flush=True)
     # Real app projection on the isolated bus. The mini appears separately from the app dock.
     fixture = subprocess.Popen(["python3", os.environ["ROOT"] + "/scripts/split-media-fixture.py"], env=nested)
     try:

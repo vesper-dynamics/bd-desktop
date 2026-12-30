@@ -13,6 +13,7 @@ use gpui::{
 pub struct LauncherView {
     state: Launcher,
     panel_origin: Option<bool>,
+    panel: Option<gpui::WeakEntity<super::panel::Panel>>,
     search: Entity<TextField>,
     status: String,
     scroll: UniformListScrollHandle,
@@ -86,6 +87,7 @@ impl LauncherView {
         Self {
             state: Launcher::new(catalog),
             panel_origin: None,
+            panel: None,
             search,
             status: String::new(),
             scroll: UniformListScrollHandle::new(),
@@ -104,6 +106,10 @@ impl LauncherView {
     }
     pub(super) fn with_panel_origin(mut self, bottom: bool) -> Self {
         self.panel_origin = Some(bottom);
+        self
+    }
+    pub(super) fn with_panel(mut self, panel: gpui::WeakEntity<super::panel::Panel>) -> Self {
+        self.panel = Some(panel);
         self
     }
     pub(super) fn with_compact_palette(mut self, browse: bool) -> Self {
@@ -193,7 +199,16 @@ impl LauncherView {
             return;
         }
         if let Some(preview) = self.state.take_launch() {
-            match preview.command.launch() {
+            let result = if preview.id == super::panel::settings_launch::DESKTOP_ID
+                && let Some(panel) = &self.panel
+            {
+                panel
+                    .update(cx, |panel, _| panel.launch_settings(&preview.command))
+                    .unwrap_or_else(|_| Err(std::io::Error::other("Desktop shell unavailable")))
+            } else {
+                preview.command.launch()
+            };
+            match result {
                 Ok(()) => {
                     self.status = format!("Started {}", preview.name);
                     if self.panel_origin.is_some() || self.compact {

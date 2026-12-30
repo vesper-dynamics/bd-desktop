@@ -1,4 +1,5 @@
 //! Named desktop surfaces and explicit shell controls. No session or display settings are changed.
+pub(super) mod settings_launch;
 mod split;
 use super::{
     LauncherView,
@@ -71,6 +72,7 @@ pub(super) struct Panel {
     top_opening: bool,
     info_hover: bool,
     info_width: bd_gui::motion::MotionValue,
+    info_bell: bd_gui::motion::MotionValue,
     media_width: bd_gui::motion::MotionValue,
     last_mini: Option<crate::services::media::Player>,
     last_notice: Option<u64>,
@@ -88,6 +90,7 @@ pub(super) struct Panel {
     app_icons: std::collections::BTreeMap<String, Option<std::path::PathBuf>>,
     launcher: Option<WindowHandle<LauncherView>>,
     opening: bool,
+    settings_launch: settings_launch::SettingsLaunch,
     tasks: Option<crate::live_tasks::LiveTasks>,
     single_enter: bool,
     control: Option<crate::shell_control::ShellControl>,
@@ -421,8 +424,13 @@ impl Panel {
         }
         let options = origin.options("org.babydragon.launcher", 540., 460.);
         self.opening = true;
+        let panel = cx.entity().downgrade();
         let opening = cx.open_window(options, move |w, cx| {
-            cx.new(|cx| LauncherView::new_pinned(app, w, cx).with_panel_origin(origin.bottom))
+            cx.new(|cx| {
+                LauncherView::new_pinned(app, w, cx)
+                    .with_panel_origin(origin.bottom)
+                    .with_panel(panel)
+            })
         });
         cx.spawn(async move |weak, cx| {
             let result = opening.await;
@@ -567,27 +575,31 @@ impl Panel {
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.close_other_popovers(None, cx);
-        self.close_other_popovers(None, cx);
-        if let Some(app) = self
+        let spec = self
             .catalog
             .applications
             .iter()
-            .find(|app| app.id == "org.babydragon.settings.desktop")
-            && let Ok(spec) = &app.launch
-        {
-            if let Err(error) = spec.launch() {
-                eprintln!("Could not launch Settings: {error}");
-            }
-            return;
+            .find(|app| app.id == settings_launch::DESKTOP_ID)
+            .and_then(|app| app.launch.as_ref().ok())
+            .cloned()
+            .unwrap_or_else(|| LaunchSpec {
+                program: "bd-settings".into(),
+                args: Vec::new(),
+                cwd: None,
+            });
+        if let Err(error) = self.launch_settings(&spec) {
+            eprintln!("Could not open Settings: {error}");
         }
-        let fallback = crate::catalog::LaunchSpec {
-            program: "bd-settings".into(),
-            args: Vec::new(),
-            cwd: None,
-        };
-        if let Err(error) = fallback.launch() {
-            eprintln!("Could not launch Settings: {error}");
-        }
+    }
+
+    pub(super) fn launch_settings(&mut self, spec: &LaunchSpec) -> std::io::Result<()> {
+        let tasks = self
+            .tasks
+            .as_ref()
+            .map(|t| t.snapshot())
+            .unwrap_or_default();
+        self.settings_launch
+            .open(spec, &tasks, self.control.as_ref())
     }
 
     fn open_launcher(&mut self, origin: Origin, cx: &mut Context<Self>) {
@@ -619,12 +631,14 @@ impl Panel {
             layer.keyboard_interactivity = gpui::layer_shell::KeyboardInteractivity::Exclusive;
         }
         self.opening = true;
+        let panel = cx.entity().downgrade();
         let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title("Baby Dragon launcher");
             cx.new(|cx| {
                 let view = LauncherView::new_with_mode(catalog, true, single_enter, window, cx)
                     .with_pinned(pinned)
-                    .with_panel_origin(origin.bottom);
+                    .with_panel_origin(origin.bottom)
+                    .with_panel(panel);
                 if split {
                     view.with_compact_palette(true)
                 } else {
@@ -686,6 +700,7 @@ impl Panel {
             split || (self.layout.presentation.is_floating() && has_icon && entry.pinned);
         let label = entry.button_label(if entry.pinned { 14 } else { 22 });
         let intent = entry.primary_click(control_available);
+        let settings = entry.desktop_id.as_deref() == Some(settings_launch::DESKTOP_ID);
         let interactive =
             !matches!(intent, ClickIntent::None) || running || entry.desktop_id.is_some();
 
@@ -859,6 +874,10 @@ impl Panel {
                     )
                     .on_click(cx.listener(move |panel, e, w, cx| {
                         use crate::shell_control::Action;
+                        if settings {
+                            panel.open_settings(cx);
+                            return;
+                        }
                         match &intent {
                             ClickIntent::ReviewLaunch(desktop_id) => {
                                 let origin = panel.menu_origin(e, w, cx);
@@ -1786,6 +1805,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 top_opening: false,
                 info_hover: false,
                 info_width: bd_gui::motion::MotionValue::new(148., Instant::now()),
+                info_bell: bd_gui::motion::MotionValue::new(0., Instant::now()),
                 media_width: bd_gui::motion::MotionValue::new(0., Instant::now()),
                 last_mini: None,
                 last_notice: None,
@@ -1802,6 +1822,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 app_icons: Default::default(),
                 launcher: None,
                 opening: false,
+                settings_launch: Default::default(),
                 tasks,
                 single_enter,
                 notifications,

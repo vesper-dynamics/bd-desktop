@@ -142,6 +142,14 @@ fn split_capsule(bounds: &IslandBounds, content: impl IntoElement) -> gpui::Div 
         )
 }
 
+// Sample the capsule and its bell slot from the same reveal value. The
+// clock keeps its full width as the bell arrives and leaves, except when
+// the actual output bound requires the body to shrink.
+fn information_extent(body: f32, reveal: f32, max: f32) -> (f32, f32) {
+    let bell = 36. * reveal.clamp(0., 1.);
+    (body.max(84.).min(max - bell) + bell, bell)
+}
+
 impl Panel {
     pub(super) fn render_split_top(
         &mut self,
@@ -211,20 +219,20 @@ impl Panel {
         let show_bell = self.notifications.is_some()
             && (self.info_hover || self.notification_surfaces.is_history_open());
         let max_center = (f32::from(window.viewport_size().width) * 0.46).max(120.);
-        let target = ((label.chars().count() as f32 * 7.5 + 28.)
+        let target = (label.chars().count() as f32 * 7.5 + 28.)
             .max(
                 clock_label.chars().count() as f32 * 7.5
                     + 28.
                     + if pulse.is_some() { 36. } else { 0. },
             )
             .max(112.)
-            + if show_bell { 34. } else { 0. })
-        .min(max_center.min(400.));
+            .min(max_center.min(400.));
         let now = Instant::now();
+        let reduced = cx.reduce_motion();
         let previous = self.info_width.value(now);
         self.info_width.retarget(
             target,
-            if cx.reduce_motion() {
+            if reduced {
                 Duration::ZERO
             } else if target > previous {
                 motion::MORPH
@@ -233,13 +241,28 @@ impl Panel {
             },
             now,
         );
-        if self.info_width.moving(now) && !cx.reduce_motion() {
+        // One reveal value drives both the capsule extension and its contents.
+        // Inserting the full-size bell at the start used to squeeze the clock
+        // before the capsule could catch up; removing it snapped the clock back.
+        self.info_bell.retarget(
+            if show_bell { 1. } else { 0. },
+            if reduced {
+                Duration::ZERO
+            } else if show_bell {
+                motion::MORPH
+            } else {
+                motion::ENTER
+            },
+            now,
+        );
+        if !reduced && (self.info_width.moving(now) || self.info_bell.moving(now)) {
             window.request_animation_frame();
         }
-        let width = self.info_width.value(now).clamp(90., max_center);
+        let bell = self.info_bell.value(now).clamp(0., 1.);
+        let (width, bell_width) = information_extent(self.info_width.value(now), bell, max_center);
         let is_notice = pulse.is_some();
         let notice_control = self.notifications.clone();
-        let mut info = row().w_full().gap_1().items_center().min_w(px(0.)).child(
+        let mut info = row().w_full().items_center().min_w(px(0.)).child(
             div()
                 .id("information-clock")
                 .role(gpui::Role::Button)
@@ -295,24 +318,39 @@ impl Panel {
                     }
                 })),
         );
-        if show_bell && let Some(service) = self.notifications.clone() {
+        if bell > 0.
+            && let Some(service) = self.notifications.clone()
+        {
             let unread = service.snapshot().unread;
             info = info.child(
-                icon_button(
-                    "information-notifications",
-                    Icon::Bell,
-                    "Notifications",
-                    unread > 0,
-                )
-                .on_click(cx.listener(move |p, e: &gpui::ClickEvent, w, cx| {
-                    let origin = p.origin_at(
-                        gpui::point(w.viewport_size().width / 2., e.position().y),
-                        w,
-                        cx,
-                    );
-                    p.close_other_popovers(Some(PopoverSlot::Notifications), cx);
-                    p.notification_surfaces.open_history(&service, origin, cx);
-                })),
+                div()
+                    .w(px(bell_width))
+                    .h(px(30.))
+                    .flex_none()
+                    .flex()
+                    .overflow_hidden()
+                    .items_center()
+                    .child(
+                        div().ml_1().w(px(32.)).flex_none().opacity(bell).child(
+                            icon_button(
+                                "information-notifications",
+                                Icon::Bell,
+                                "Notifications",
+                                unread > 0,
+                            )
+                            .on_click(cx.listener(
+                                move |p, e: &gpui::ClickEvent, w, cx| {
+                                    let origin = p.origin_at(
+                                        gpui::point(w.viewport_size().width / 2., e.position().y),
+                                        w,
+                                        cx,
+                                    );
+                                    p.close_other_popovers(Some(PopoverSlot::Notifications), cx);
+                                    p.notification_surfaces.open_history(&service, origin, cx);
+                                },
+                            )),
+                        ),
+                    ),
             );
         }
         let center = split_capsule(&bounds, info)
@@ -618,4 +656,31 @@ fn split_top_options(reserve: bool) -> Option<gpui::WindowOptions> {
         layer.exclusive_zone = Some(px(if reserve { 46. } else { 0. }));
     }
     Some(options)
+}
+
+#[cfg(test)]
+mod information_tests {
+    use super::*;
+    use bd_gui::motion::{ENTER, MORPH, MotionValue};
+
+    #[test]
+    fn bell_and_body_move_together_on_hover_and_reversal() {
+        let start = Instant::now();
+        let mut motion = MotionValue::new(0., start);
+        motion.retarget(1., MORPH, start);
+        let mid = start + Duration::from_millis(80);
+        let (width, bell) = information_extent(150., motion.value(mid), 400.);
+        assert!(bell > 0. && bell < 36.);
+        assert!((width - bell - 150.).abs() < 0.01);
+        motion.retarget(0., ENTER, mid);
+        assert_eq!(
+            information_extent(150., motion.value(mid), 400.),
+            (width, bell)
+        );
+        assert_eq!(
+            information_extent(150., motion.value(mid + ENTER), 400.),
+            (150., 0.)
+        );
+        assert_eq!(information_extent(150., 1., 120.), (120., 36.));
+    }
 }

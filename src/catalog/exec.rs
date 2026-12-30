@@ -1,5 +1,12 @@
 //! Parse Desktop Entry Exec arguments without adding a shell or interpreting operators.
-use std::{path::Path, process::Command};
+use std::{
+    path::Path,
+    process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 /// A validated command description. Displaying or parsing it has no side effects.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +35,11 @@ impl LaunchSpec {
     /// Launch only after the host has received an explicit user action.
     /// No shell is injected, and file/URL field codes are never guessed.
     pub fn launch(&self) -> std::io::Result<()> {
+        self.launch_tracked().map(|_| ())
+    }
+
+    /// Launch and retain a lightweight lifetime marker, including before a window maps.
+    pub(crate) fn launch_tracked(&self) -> std::io::Result<Arc<AtomicBool>> {
         let mut command = Command::new(&self.program);
         command
             .args(&self.args)
@@ -38,10 +50,13 @@ impl LaunchSpec {
             command.current_dir(cwd);
         }
         let mut child = command.spawn()?;
+        let running = Arc::new(AtomicBool::new(true));
+        let marker = running.clone();
         std::thread::spawn(move || {
             let _ = child.wait();
+            marker.store(false, Ordering::Release);
         });
-        Ok(())
+        Ok(running)
     }
 }
 

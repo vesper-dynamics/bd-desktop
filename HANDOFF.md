@@ -152,3 +152,21 @@ Still open: physical hardware testing, further animation and exit/reorder polish
 
 ## 2026-12-30 · First-user interaction polish
 The information island clears the child hover state on a window-level pointer leave, including the transparent gap or wallpaper outside the top layer. The compositor dismisses exact mapped shell popovers on an outside click; explicit shell controls dismiss other popovers. The regression smoke captures the resting/hover/leave edge pixels, verifies a click inside Quick Settings keeps it mapped, and a click on the wallpaper dismisses it. No host changes.
+
+## 2026-12-30 · First native session follow-up
+
+The first hardware launch revealed duplicate Settings windows and a jerky
+information island resize. Shell gear, pinned Settings and panel launcher
+now share one Settings launch lifetime. Existing exact Settings app IDs
+restore/focus through the private compositor channel; clicks before the
+window maps do not spawn another child. Closing/exiting releases the
+launch marker. Other apps retain normal multi-window behavior.
+
+The top island uses one shared motion sample for the bell's reserved extent
+and opacity. The clock no longer loses a full button-width of space at the
+start or snaps back when the bell disappears; interrupted hover reverses
+from the displayed value and reduced motion settles immediately. Keep the
+notification/calendar behavior unchanged. The same rule applies to other
+contextual surfaces: animate content and geometry together, never swap a
+full-size control into an occupied slot before space exists. Native frame
+pacing and the user's perception still require another physical run.
