@@ -111,9 +111,15 @@ wait(lambda: snapshot()["mapped_panels"] == 1 and snapshot()["mapped_layers"] >=
 state = snapshot()
 out_w, out_h = state["output_width"], state["output_height"]
 assert out_w == 1280 and out_h == 800, state
-assert state["work_height"] == out_h - 44, state
+gallery = os.environ.get("GALLERY_MODE", "test") != "test"
+if gallery:
+    rect = state["panel_rects"][0]
+    assert rect["x"] == 12 and rect["y"] == 746 and rect["width"] == 1256, state
+    assert state["work_height"] == rect["y"] - 8, state
+else:
+    assert state["work_height"] == out_h - 44, state
 assert state["outputs"] and state["outputs"][0]["primary"], state
-panel_y = out_h - 22
+panel_y = state["panel_rects"][0]["y"] + state["panel_rects"][0]["height"] // 2 if gallery else out_h - 22
 
 # Locate nested compositor window inside virtual KWin.
 query = subprocess.Popen(
@@ -143,6 +149,51 @@ offset = (values["x"], values["y"] + values["height"] - state["output_height"])
 def click(x, y):
     key("click", x + offset[0], y + offset[1])
 
+
+if gallery:
+    # All captures are actual frames from the private nested compositor.
+    base_layers = snapshot()["mapped_layers"]
+    shot("desktop-closed")
+    click(42, panel_y)
+    wait(lambda: snapshot()["mapped_layers"] > base_layers, "island launcher opened")
+    # Switch to the implemented grid view; move off the bar to clear the tooltip.
+    click(479, 306)
+    key("motion", 280 + offset[0], 670 + offset[1])
+    time.sleep(1.0)
+    shot("desktop")
+    click(42, panel_y)
+    wait(lambda: snapshot()["mapped_layers"] == base_layers, "island launcher closed")
+    click(785, panel_y)
+    wait(lambda: snapshot()["mapped_layers"] > base_layers, "activity panel opened")
+    key("motion", 640 + offset[0], 160 + offset[1])
+    shot("activity")
+    click(1165, panel_y)
+    # Calendar replaces activity, rather than overlaying it.
+    wait(lambda: snapshot()["mapped_layers"] == base_layers + 1, "calendar replaces activity")
+    key("motion", 640 + offset[0], 160 + offset[1])
+    shot("calendar")
+    click(1165, panel_y)
+    wait(lambda: snapshot()["mapped_layers"] == base_layers, "calendar closed")
+    dbus_notify("Vesper Edit", "Build complete", "Sample project compiled successfully")
+    dbus_notify("Files", "Transfer complete", "Copied 12 example assets")
+    time.sleep(0.7)
+    click(1046, panel_y)
+    wait(lambda: snapshot()["mapped_layers"] > base_layers + 1, "notification history opened")
+    key("motion", 640 + offset[0], 160 + offset[1])
+    shot("notifications")
+    # The unread badge disappears when opened; close using the panel itself.
+    click(1065, panel_y)
+    # Open Settings directly in the same private session to show the new layout.
+    settings = subprocess.Popen([os.environ["SETTINGS"], "--page", "taskbar"], env=nested)
+    try:
+        wait(lambda: len(snapshot()["windows"]) == 1, "Settings mapped")
+        shot("panel-layout")
+    finally:
+        settings.terminate()
+        settings.wait(timeout=5)
+    wait(lambda: not snapshot()["windows"], "Settings closed")
+    print("PASS real islands, launcher and Taskbar settings captured")
+    raise SystemExit(0)
 
 # 1b. Capture unobstructed hero desktop + Start Menu over Vesper Dusk wallpaper!
 base_layers = snapshot()["mapped_layers"]

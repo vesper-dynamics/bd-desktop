@@ -8,6 +8,8 @@ ulimit -c 0
 cd "$(dirname "$0")/.."
 root="$PWD"
 if [[ "${1:-}" != --isolated ]]; then
+    mode=${1:-test}
+    case "$mode" in test|--gallery-dark|--gallery-light) ;; *) echo "Usage: daily-driver-smoke [--gallery-dark|--gallery-light]" >&2; exit 2;; esac
     target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
     cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture --example appearance-fixture
     (cd ../bd-settings && CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-settings)
@@ -20,12 +22,12 @@ if [[ "${1:-}" != --isolated ]]; then
         set -e
         mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
         mkdir -m1777 /tmp/.X11-unix
-        exec "$1/scripts/daily-driver-smoke" --isolated "$2" "$3" "$4"
-    ' bash "$root" "$logs" "$target" "$comp"
+        exec "$1/scripts/daily-driver-smoke" --isolated "$2" "$3" "$4" "$5"
+    ' bash "$root" "$logs" "$target" "$comp" "$mode"
 fi
 test "$$" = 1 && test "$(id -u)" = 0 && test "$(stat -f -c %T /tmp)" = tmpfs
 test ! -e /tmp/.X0-lock
-logs=$2 target=$3 comp=$4
+logs=$2 target=$3 comp=$4 mode=$5
 tmp=$(mktemp -d /tmp/bd-daily-driver-smoke.XXXXXX)
 mkdir -p "$tmp"/{home,run,config/baby-dragon,cache,data/applications,data/icons}
 chmod 700 "$tmp/run"
@@ -154,6 +156,25 @@ cat >"$tmp/config/baby-dragon/settings.json" <<'JSON'
 }
 JSON
 
+# Gallery mode demonstrates the implemented optional islands presentation with
+# the current neutral palette, separate from the taskbar regression fixture.
+if [[ "$mode" != test ]]; then
+    rm -- "$tmp/data/applications/org.babydragon.calc.desktop"
+    python3 - "$tmp/config/baby-dragon" "${mode#--gallery-}" <<'PYGALLERY'
+import json, pathlib, sys
+folder = pathlib.Path(sys.argv[1])
+path = folder / "panel.json"
+layout = json.loads(path.read_text())
+layout.update(presentation="islands", rounded=True, workspaces=1)
+layout["applets"].insert(3, "media")
+path.write_text(json.dumps(layout))
+path = folder / "settings.json"
+settings = json.loads(path.read_text())
+settings["theme"] = sys.argv[2]
+path.write_text(json.dumps(settings))
+PYGALLERY
+fi
+
 # Register the disposable wallpaper through the real reviewed ThemeStore.
 TMPROOT="$tmp" XDG_CONFIG_HOME="$tmp/config" BD_APPEARANCE_SMOKE=private \
     "$target/debug/examples/appearance-fixture" set-file "$tmp/vesper-dusk.png"
@@ -188,7 +209,7 @@ env -i PATH=/usr/bin:/bin HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/ru
     XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" \
     XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" \
     LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="kwin_scripting.debug=true" \
-    ROOT="$root" TMPROOT="$tmp" LOGS="$logs" BD_DAILY_SMOKE=private BD_OVERVIEW_SMOKE=private \
+    ROOT="$root" TMPROOT="$tmp" LOGS="$logs" GALLERY_MODE="$mode" BD_DAILY_SMOKE=private BD_OVERVIEW_SMOKE=private \
     COMP="$comp" DESKTOP="$target/debug/bd-desktop" SETTINGS="$target/debug/bd-settings" \
     INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" \
     timeout -k 2s 90s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"

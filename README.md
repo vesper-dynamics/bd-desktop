@@ -10,9 +10,13 @@ The shell brings together live workspace controls, pinned applications, shared a
 
 **Development snapshot.** Run the cooperating shell safely inside an existing desktop; the native compositor path remains experimental. This is not a production login or authentication environment.
 
-![Actual Baby Dragon nested desktop with Vesper Dusk wallpaper, unified taskbar, categorized start menu, pinned apps, workspaces and clock](assets/screenshots/desktop.png)
+![Actual Baby Dragon nested desktop in Material Dark with floating islands, Apps grid and Vesper Dusk wallpaper](assets/screenshots/desktop.png)
 
-*Actual 1280 × 800 nested Wayland capture from a disposable virtual KWin session, using Vesper Dusk and staged Baby Dragon application entries. No host desktop, user files or mockup.*
+*Actual 1280 × 800 nested Wayland capture in Material Dark with the optional islands presentation and staged Baby Dragon application entries. No host desktop, user files or mockup.*
+
+![Actual Material Light shell with the same floating islands and Apps grid](assets/screenshots/desktop-light.png)
+
+The shell shares the [Baby Dragon UX direction](https://github.com/vesper-dynamics/baby-dragon/blob/main/docs/ux-design-direction.md): familiar Material Symbols, neutral light/dark colors, calm content-first surfaces and panels anchored to the controls that opened them. Personal Vesper themes remain independent. The optional rounded islands are available today; true backdrop blur, live window thumbnails and per-display side placement are future work.
 
 From sibling checkouts, launch the complete nested development session:
 
@@ -112,7 +116,7 @@ The command preview includes the terminal, original argv and declared working di
 
 For the interactive panel, build this project and run the cooperating-shell example in [bd-compositor](https://github.com/vesper-dynamics/bd-compositor#cooperating-shell-with-live-task-controls). Ordinary nested applications never inherit the shell control capability from the launcher. No control request is produced by a snapshot, search, or passive observation. The integration map's optional nested smoke test verified both a real GPUI window and mapped panel plus the compositor controls in a separate virtual KWin session.
 
-### Configurable panel and dock
+### Configurable panel, dock and islands
 
 ![Actual Settings Taskbar page, with placement, dock style, auto-hide, clock/date format, workspaces and reorderable items](assets/screenshots/panel-layout.png)
 
@@ -134,14 +138,16 @@ or close all, open a new window review, pin/unpin, and keyboard-accessible
 reorder. Drag-to-reorder works directly on pinned entries (persisted to
 `panel.json`) and unpinned running entries (preserved in-session).
 
-![Actual taskbar right-click context menu over Vesper Dusk](assets/screenshots/task-menu.png)
+The optional activity island opens its focus timer and, when an actual compatible player is available, media controls.
+
+![Actual activity popover and focus timer](assets/screenshots/activity.png)
 
 ![Actual calendar popover with month/year navigation and selectable dates](assets/screenshots/calendar.png)
 
 ![Actual notification center with app grouping, unread clearing, and Do Not Disturb](assets/screenshots/notifications.png)
 
 Open **Settings → Taskbar** (or `bd-settings --page taskbar`) to configure
-placement, full-width taskbar or centered dock, reserved edge, optional
+placement, full-width taskbar, centered dock or independently grouped floating islands, reserved edge, optional
 auto-hide (which releases reserved work area, collapses to a 3 px screen-edge
 trigger strip when inactive or during fullscreen, and reveals on edge hover or
 open popover), 12/24-hour clock, optional short/ISO date display, order of
@@ -193,7 +199,7 @@ vertical edges and automatic hide are not covered.
 
 ### Live workspace overview
 
-![Actual workspace overview showing tiled Vesper Edit and terminal windows, Files and Notes on other workspaces](assets/screenshots/workspace-overview.png)
+[Earlier workspace overview verification capture](assets/screenshots/workspace-overview.png) (previous panel presentation).
 
 *The overview reads real compositor layout metadata. The rectangles are geometry schematics, not captured window thumbnails.*
 
