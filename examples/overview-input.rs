@@ -109,6 +109,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::thread::sleep(Duration::from_millis(35));
             }
         }
+        "files" if daily_fixture => {
+            for key in [33, 23, 38, 18, 31] {
+                input.keyboard_key(key, 1);
+                q.roundtrip(&mut state)?;
+                input.keyboard_key(key, 0);
+                q.roundtrip(&mut state)?;
+                std::thread::sleep(Duration::from_millis(45));
+            }
+        }
         "click" | "right_click" | "motion" if layout_fixture || daily_fixture => {
             let x = std::env::args().nth(2).ok_or("x")?.parse::<f64>()?;
             let y = std::env::args().nth(3).ok_or("y")?.parse::<f64>()?;

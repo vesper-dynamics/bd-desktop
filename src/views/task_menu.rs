@@ -137,7 +137,6 @@ impl gpui::Render for TaskMenu {
             .size_full()
             .p_3()
             .gap_2()
-            .bg(bd_gui::canvas_bg())
             .text_color(color(Role::Body))
             .child(
                 row()

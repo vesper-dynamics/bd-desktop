@@ -20,20 +20,22 @@ pub(crate) enum Presentation {
     Panel,
     Dock,
     Islands,
+    Split,
 }
 impl Presentation {
-    pub const ALL: [Self; 3] = [Self::Panel, Self::Dock, Self::Islands];
+    pub const ALL: [Self; 4] = [Self::Panel, Self::Dock, Self::Islands, Self::Split];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Panel => "Panel",
             Self::Dock => "Dock",
             Self::Islands => "Islands",
+            Self::Split => "Split",
         }
     }
 
     pub fn is_floating(self) -> bool {
-        matches!(self, Self::Dock | Self::Islands)
+        matches!(self, Self::Dock | Self::Islands | Self::Split)
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,7 +151,8 @@ impl Layout {
         }
     }
     pub fn uses_rounded_glass(&self) -> bool {
-        self.rounded || self.presentation == Presentation::Islands
+        self.presentation != Presentation::Split
+            && (self.rounded || self.presentation == Presentation::Islands)
     }
     pub fn validate(&self) -> bool {
         self.version == 1

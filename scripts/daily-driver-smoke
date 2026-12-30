@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 root="$PWD"
 if [[ "${1:-}" != --isolated ]]; then
     mode=${1:-test}
-    case "$mode" in test|--gallery-dark|--gallery-light) ;; *) echo "Usage: daily-driver-smoke [--gallery-dark|--gallery-light]" >&2; exit 2;; esac
+    case "$mode" in test|--gallery-dark|--gallery-light|--split|--split-light) ;; *) echo "Usage: daily-driver-smoke [--gallery-dark|--gallery-light|--split|--split-light]" >&2; exit 2;; esac
     target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
     cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture --example appearance-fixture
     (cd ../bd-settings && CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-settings)
@@ -31,6 +31,15 @@ logs=$2 target=$3 comp=$4 mode=$5
 tmp=$(mktemp -d /tmp/bd-daily-driver-smoke.XXXXXX)
 mkdir -p "$tmp"/{home,run,config/baby-dragon,cache,data/applications,data/icons}
 chmod 700 "$tmp/run"
+mkdir "$tmp/bin"
+if [[ "$mode" == --split* ]]; then
+    cat > "$tmp/bin/wpctl" <<'MOCK'
+#!/bin/sh
+[ "$1" = get-volume ] && [ "$2" = @DEFAULT_AUDIO_SINK@ ] || exit 1
+printf "Volume: 0.65\n"
+MOCK
+    chmod +x "$tmp/bin/wpctl"
+fi
 
 # Copy approved Vesper Dusk wallpaper and Baby Dragon icon set into disposable tmp.
 cp "$root/../vesper-assets/wallpapers/vesper-dusk-16x9.png" "$tmp/vesper-dusk.png"
@@ -158,7 +167,14 @@ JSON
 
 # Gallery mode demonstrates the implemented optional islands presentation with
 # the current neutral palette, separate from the taskbar regression fixture.
-if [[ "$mode" != test ]]; then
+if [[ "$mode" == --split* ]]; then
+    python3 - "$tmp/config/baby-dragon/panel.json" "$mode" <<'PYSPLIT'
+import json, pathlib, sys
+p=pathlib.Path(sys.argv[1]); d=json.loads(p.read_text()); d["presentation"]="split"; p.write_text(json.dumps(d))
+if sys.argv[2] == "--split-light":
+    settings=p.with_name("settings.json"); d=json.loads(settings.read_text()); d["theme"]="light"; settings.write_text(json.dumps(d))
+PYSPLIT
+elif [[ "$mode" != test ]]; then
     rm -- "$tmp/data/applications/org.babydragon.calc.desktop"
     python3 - "$tmp/config/baby-dragon" "${mode#--gallery-}" <<'PYGALLERY'
 import json, pathlib, sys
@@ -199,16 +215,17 @@ WAYLAND_DISPLAY=bd-host "$COMP" --nested --screencopy on --media-keys on \
     --shell-arg --background \
     --shell-arg --notifications \
     --shell-arg --tray \
+    --shell-arg --media-controls \
     --shell-arg --system-status >"$TMPROOT/comp.log" 2>&1 & comp=$!
 for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-dragon-1" ]] && break; kill -0 "$comp"; sleep .1; done
 test -S "$XDG_RUNTIME_DIR/bd-dragon-1"
 COMPPID="$comp" python3 "$ROOT/scripts/daily-driver-probe.py"
 kill -0 "$comp"
 INNER
-env -i PATH=/usr/bin:/bin HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" \
+env -i PATH="$tmp/bin:/usr/bin:/bin" HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" \
     XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" \
     XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" \
-    LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="kwin_scripting.debug=true" \
+    LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="kwin_scripting.debug=true" \
     ROOT="$root" TMPROOT="$tmp" LOGS="$logs" GALLERY_MODE="$mode" BD_DAILY_SMOKE=private BD_OVERVIEW_SMOKE=private \
     COMP="$comp" DESKTOP="$target/debug/bd-desktop" SETTINGS="$target/debug/bd-settings" \
     INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" \

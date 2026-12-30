@@ -1,4 +1,5 @@
 //! Named desktop surfaces and explicit shell controls. No session or display settings are changed.
+mod split;
 use super::{
     LauncherView,
     popover::Origin,
@@ -65,6 +66,15 @@ pub(super) struct Panel {
     layout_store: Option<Store>,
     layout_review: Review,
     panel_window: Option<WindowHandle<Panel>>,
+    top_window: Option<WindowHandle<Panel>>,
+    top_id: Option<gpui::WindowId>,
+    top_opening: bool,
+    info_hover: bool,
+    info_width: bd_gui::motion::MotionValue,
+    media_width: bd_gui::motion::MotionValue,
+    last_mini: Option<crate::services::media::Player>,
+    last_notice: Option<u64>,
+    notice_pulse: Option<(String, Instant)>,
     surface_layout: (Placement, Presentation, bool, bool),
     replacing: bool,
     auto_hidden: bool,
@@ -138,7 +148,11 @@ impl Panel {
             .filter(|s| s.ok)
             .map(|s| (s.output_width, s.output_height));
         Origin::from_position(
-            self.layout.edge.bottom(),
+            if self.layout.presentation == Presentation::Split {
+                !self.is_top(window)
+            } else {
+                self.layout.edge.bottom()
+            },
             self.effective_reserve(),
             output,
             position,
@@ -461,6 +475,7 @@ impl Panel {
                 let any: gpui::AnyWindowHandle = handle.into();
                 let _ = any.update(cx, |_, w, _| w.set_exclusive_zone(px(zone)));
             }
+            self.sync_top(cx);
             cx.notify();
             return Ok(());
         }
@@ -496,7 +511,12 @@ impl Panel {
                         panel
                             .notification_surfaces
                             .set_edge(panel.layout.edge.bottom(), cx);
-                        panel.osd.set_edge(panel.layout.edge.bottom(), cx);
+                        panel.osd.set_edge(
+                            panel.layout.presentation == Presentation::Split
+                                || panel.layout.edge.bottom(),
+                            cx,
+                        );
+                        panel.sync_top(cx);
                     }
                     Err(error) => eprintln!("Could not move saved taskbar: {error}"),
                 }
@@ -583,14 +603,31 @@ impl Panel {
         let catalog = (*self.catalog).clone();
         let single_enter = self.single_enter;
         let pinned = self.layout.pins.clone();
-        let options = origin.options("org.babydragon.launcher", 540., 460.);
+        let split = self.layout.presentation == Presentation::Split;
+        let height = if split {
+            super::launcher::compact_height(catalog.applications.len(), true, false)
+        } else {
+            460.
+        };
+        let mut options = origin.options("org.babydragon.launcher", 540., height);
+        // Opening the search palette is an explicit request to type now.
+        // Unlike passive panels, this temporary overlay owns keyboard focus;
+        // the compositor restores the previous workspace focus when it closes.
+        if split && let gpui::WindowKind::LayerShell(layer) = &mut options.kind {
+            layer.keyboard_interactivity = gpui::layer_shell::KeyboardInteractivity::Exclusive;
+        }
         self.opening = true;
         let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title("Baby Dragon launcher");
             cx.new(|cx| {
-                LauncherView::new_with_mode(catalog, true, single_enter, window, cx)
+                let view = LauncherView::new_with_mode(catalog, true, single_enter, window, cx)
                     .with_pinned(pinned)
-                    .with_panel_origin(origin.bottom)
+                    .with_panel_origin(origin.bottom);
+                if split {
+                    view.with_compact_palette(true)
+                } else {
+                    view
+                }
             })
         });
         cx.spawn(async move |weak, cx| {
@@ -641,8 +678,10 @@ impl Panel {
         let minimized = entry.all_minimized();
         let count = entry.windows.len();
         let rounded_glass = self.layout.uses_rounded_glass();
+        let split = self.layout.presentation == Presentation::Split;
+        let has_icon = icon.is_some();
         let dock_icon_only =
-            self.layout.presentation.is_floating() && icon.is_some() && entry.pinned;
+            split || (self.layout.presentation.is_floating() && has_icon && entry.pinned);
         let label = entry.button_label(if entry.pinned { 14 } else { 22 });
         let intent = entry.primary_click(control_available);
         let interactive =
@@ -680,6 +719,7 @@ impl Panel {
             .flex_none()
             .h(px(32.))
             .px_2()
+            .when(split, |d| d.w(px(38.)).px_0().justify_center())
             .when(rounded_glass, |d| d.rounded_full().px_3())
             .when(!rounded_glass, |d| d.rounded_md())
             .border_1()
@@ -697,7 +737,12 @@ impl Panel {
             .flex()
             .gap_1()
             .items_center()
-            .when_some(icon, |d, path| d.child(gpui::img(path).size(px(20.))))
+            .when_some(icon, |d, path| {
+                d.child(gpui::img(path).size(px(if split { 23. } else { 20. })))
+            })
+            .when(split && !has_icon, |d| {
+                d.child(bd_gui::icon_view(bd_gui::Icon::Apps, 22., Role::Muted))
+            })
             .when(!dock_icon_only, |d| {
                 d.child(
                     div()
@@ -706,7 +751,7 @@ impl Panel {
                         .child(SharedString::from(label)),
                 )
             })
-            .when(count > 1, |d| {
+            .when(count > 1 && !split, |d| {
                 d.child(
                     div()
                         .px(px(5.))
@@ -863,7 +908,10 @@ impl Panel {
         let available = control.as_ref().filter(|state| state.ok);
         let control_ready = available.is_some();
         let has_pins_applet = self.layout.applets.contains(&Applet::Pins);
-        let islands = self.layout.presentation == Presentation::Islands;
+        let islands = matches!(
+            self.layout.presentation,
+            Presentation::Islands | Presentation::Split
+        );
         let mut strip = row()
             .when(!islands, |d| d.flex_1())
             .overflow_hidden()
@@ -871,7 +919,7 @@ impl Panel {
             .items_center();
 
         let mut has_content = false;
-        if let Some(state) = available {
+        if let Some(state) = available.filter(|_| self.layout.presentation != Presentation::Split) {
             let visible = visible_workspaces(self.layout.workspaces, state);
             for index in visible {
                 has_content = true;
@@ -943,6 +991,31 @@ impl Panel {
         Some(match applet {
             Applet::Applications => {
                 let open = self.launcher.is_some() || self.opening;
+                if self.layout.presentation == Presentation::Split {
+                    return Some(
+                        div()
+                            .id("split-apps")
+                            .role(gpui::Role::Button)
+                            .aria_label("Apps")
+                            .tab_index(0)
+                            .cursor_pointer()
+                            .w(px(34.))
+                            .h(px(30.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(open, |d| d.bg(color(Role::Focus)))
+                            .hover(|d| d.bg(color(Role::Hover)))
+                            .focus_visible(|d| d.border_2().border_color(color(Role::Accent)))
+                            .child(bd_gui::icon_view(bd_gui::Icon::Apps, 19., Role::Body))
+                            .on_click(cx.listener(|panel, e, w, cx| {
+                                let origin = panel.menu_origin(e, w, cx);
+                                panel.open_launcher(origin, cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
                 row()
                     .gap_1()
                     .items_center()
@@ -954,15 +1027,17 @@ impl Panel {
                             }),
                         ),
                     )
-                    .child(
-                        bd_gui::icon_button(
-                            "quick-settings-app",
-                            bd_gui::Icon::Settings,
-                            "Settings",
-                            false,
+                    .when(self.layout.presentation != Presentation::Split, |r| {
+                        r.child(
+                            bd_gui::icon_button(
+                                "quick-settings-app",
+                                bd_gui::Icon::Settings,
+                                "Settings",
+                                false,
+                            )
+                            .on_click(cx.listener(|panel, _, _, cx| panel.open_settings(cx))),
                         )
-                        .on_click(cx.listener(|panel, _, _, cx| panel.open_settings(cx))),
-                    )
+                    })
                     .into_any_element()
             }
             Applet::Tasks => self.task_strip(cx)?.into_any_element(),
@@ -1040,7 +1115,8 @@ impl Panel {
             Applet::Status => {
                 let service = self.services.clone()?;
                 let snapshot = service.snapshot();
-                if snapshot.audio.is_none()
+                if self.layout.presentation != Presentation::Split
+                    && snapshot.audio.is_none()
                     && snapshot.network.is_none()
                     && snapshot.battery.is_none()
                 {
@@ -1162,8 +1238,12 @@ impl Panel {
     }
 }
 impl gpui::Render for Panel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.layout.presentation == Presentation::Split && self.is_top(window) {
+            return self.render_split_top(window, cx).into_any_element();
+        }
         if self.auto_hidden && self.layout.auto_hide {
+            window.set_input_region(None);
             return div()
                 .id("panel-auto-hide-sensor")
                 .size_full()
@@ -1178,6 +1258,10 @@ impl gpui::Render for Panel {
                 }))
                 .into_any_element();
         }
+        if self.layout.presentation == Presentation::Split {
+            return self.render_split_dock(window, cx).into_any_element();
+        }
+        window.set_input_region(None);
         let rounded_glass = self.layout.uses_rounded_glass();
         if self.layout.presentation == Presentation::Islands {
             struct IslandGroup {
@@ -1361,7 +1445,7 @@ fn panel_options(
     let mut options = DesktopSurface::new(
         "org.babydragon.panel",
         DesktopRole::Panel {
-            edge: if layout.edge.bottom() {
+            edge: if layout.presentation == Presentation::Split || layout.edge.bottom() {
                 Edge::Bottom
             } else {
                 Edge::Top
@@ -1383,16 +1467,21 @@ fn panel_options(
         if effective_reserve {
             layer.exclusive_zone = Some(px(panel_exclusive_zone(layout, true)));
         }
-        let side = if layout.presentation == Presentation::Islands {
+        let side = if matches!(
+            layout.presentation,
+            Presentation::Islands | Presentation::Split
+        ) {
             12.
         } else {
             0.
         };
-        layer.margin = Some(if layout.edge.bottom() {
-            (px(0.), px(side), px(8.), px(side))
-        } else {
-            (px(8.), px(side), px(0.), px(side))
-        });
+        layer.margin = Some(
+            if layout.presentation == Presentation::Split || layout.edge.bottom() {
+                (px(0.), px(side), px(8.), px(side))
+            } else {
+                (px(8.), px(side), px(0.), px(side))
+            },
+        );
     }
     if layout.presentation == Presentation::Dock && !hidden {
         let width = cx
@@ -1491,6 +1580,8 @@ pub fn open_panel_with_options(
 /// Explicit desktop shell configuration. Effects stay disabled unless opted in.
 #[derive(Default)]
 pub struct PanelOptions {
+    /// Explicit per-launch Split presentation without a saved layout write.
+    pub split: bool,
     /// Reserve the edge from maximized windows.
     pub reserve: bool,
     /// Read cooperating nested window metadata.
@@ -1519,6 +1610,7 @@ pub struct PanelOptions {
 /// Open a cooperating panel with explicit service options.
 pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
     let PanelOptions {
+        split,
         reserve,
         live_tasks,
         single_enter,
@@ -1547,6 +1639,9 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
         .map_or((defaults.clone(), Review::Unreadable), |loaded| {
             (loaded.layout, loaded.review)
         });
+    if split {
+        layout.presentation = Presentation::Split;
+    }
     if let Some(bottom) = edge_override {
         layout.edge = if bottom {
             Placement::Bottom
@@ -1557,7 +1652,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
     if let Some(reserve) = reserve_override {
         layout.reserve = reserve;
     }
-    let bottom = layout.edge.bottom();
+    let bottom = layout.presentation == Presentation::Split || layout.edge.bottom();
     let options = panel_options(&layout, layout.reserve, false, cx).unwrap();
     let opening = cx.open_window(options, move |window, cx| {
         let panel_window = window.window_handle().downcast::<Panel>();
@@ -1610,6 +1705,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                         .update(cx, |panel: &mut Panel, cx| {
                             if let Some(service) = panel.notifications.clone() {
                                 panel.notification_surfaces.refresh(&service, cx);
+                                panel.refresh_notice_pulse();
                             }
                             panel.status_surface.refresh(cx);
                             let snapshot = panel.control.as_ref().map(|control| control.snapshot());
@@ -1680,6 +1776,15 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 layout_store,
                 layout_review,
                 panel_window,
+                top_window: None,
+                top_id: None,
+                top_opening: false,
+                info_hover: false,
+                info_width: bd_gui::motion::MotionValue::new(148., Instant::now()),
+                media_width: bd_gui::motion::MotionValue::new(0., Instant::now()),
+                last_mini: None,
+                last_notice: None,
+                notice_pulse: None,
                 replacing: false,
                 auto_hidden: false,
                 pointer_over_panel: false,
@@ -1712,8 +1817,11 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
             panel
         })
     });
-    cx.spawn(async move |cx| {
-        if let Err(e) = opening.await {
+    cx.spawn(async move |cx| match opening.await {
+        Ok(handle) => {
+            let _ = handle.update(cx, |panel, _, cx| panel.sync_top(cx));
+        }
+        Err(e) => {
             eprintln!("Panel unavailable: {e}");
             cx.update(|cx| cx.quit());
         }
@@ -1733,15 +1841,21 @@ pub fn open_launcher_with_mode(
     terminal: Option<crate::catalog::TerminalCommand>,
 ) {
     let catalog = crate::catalog::discover_with_terminal(&xdg_roots(), terminal.as_ref());
-    let opening = cx.open_window(
-        AppWindowSpec::standard("org.babydragon.launcher.window")
-            .unwrap()
-            .options(cx, None),
-        move |window, cx| {
-            window.set_window_title("Baby Dragon applications");
-            cx.new(|cx| LauncherView::new_with_mode(catalog, true, single_enter, window, cx))
-        },
-    );
+    let mut options = AppWindowSpec::standard("org.babydragon.launcher.window")
+        .unwrap()
+        .options(cx, None);
+    options.window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(
+        None,
+        gpui::size(px(540.), px(460.)),
+        cx,
+    )));
+    let opening = cx.open_window(options, move |window, cx| {
+        window.set_window_title("Baby Dragon applications");
+        cx.new(|cx| {
+            LauncherView::new_with_mode(catalog, true, single_enter, window, cx)
+                .with_compact_palette(false)
+        })
+    });
     cx.spawn(async move |cx| match opening.await {
         Ok(_) => cx.update(|cx| cx.activate(true)),
         Err(e) => {

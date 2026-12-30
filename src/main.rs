@@ -66,7 +66,7 @@ fn main() {
         });
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "bd-desktop [--activity-book | --activity-book-preview | --activity-context | --attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a passive wallpaper layer using the shared approved image, or the themed fallback. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --panel-edge top|bottom overrides the saved startbar position for this launch. --panel-default-edge top|bottom and --panel-default-reserve provide fallback layout defaults; saved panel.json otherwise wins. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --media-controls opts in to the private-session bd-player Now Playing strip. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
+            "bd-desktop [--activity-book | --activity-book-preview | --activity-context | --attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a passive wallpaper layer using the shared approved image, or the themed fallback. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --split selects the four-area Split presentation for this launch without saving it. --panel-edge top|bottom overrides the saved startbar position for legacy layouts. --panel-default-edge top|bottom and --panel-default-reserve provide fallback layout defaults; saved panel.json otherwise wins. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --media-controls opts in to the private-session bd-player Now Playing strip. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
         );
         println!(
             "--theme NAME selects a color palette: {}",
@@ -93,6 +93,7 @@ fn main() {
     let activity_preview = args.iter().any(|a| a == "--activity-book-preview");
     let attention = args.iter().any(|a| a == "--attention-preview");
     let panel = args.iter().any(|a| a == "--panel");
+    let split = args.iter().any(|a| a == "--split");
     let launcher = args.iter().any(|a| a == "--launcher");
     let single_enter = args.iter().any(|a| a == "--single-enter");
     let live_tasks = args.iter().any(|a| a == "--live-tasks");
@@ -112,6 +113,7 @@ fn main() {
                 | "--attention-preview"
                 | "--launcher"
                 | "--panel"
+                | "--split"
                 | "--reserve"
                 | "--panel-default-reserve"
                 | "--background"
@@ -124,7 +126,8 @@ fn main() {
                 | "--media-controls"
         )
     }) || (!panel
-        && (reserve
+        && (split
+            || reserve
             || background
             || live_tasks
             || notifications
@@ -170,6 +173,7 @@ fn main() {
             bd_desktop::views::open_panel_with_services(
                 cx,
                 bd_desktop::views::PanelOptions {
+                    split,
                     reserve: reserve || default_reserve,
                     reserve_override: reserve.then_some(true),
                     live_tasks,

@@ -51,6 +51,7 @@ fn group_by_app(active: &[Notice]) -> Vec<(String, Vec<&Notice>)> {
 
 pub(super) struct HistoryView {
     bottom: bool,
+    inline: bool,
     pub service: Handle,
 }
 impl gpui::Render for HistoryView {
@@ -192,7 +193,6 @@ impl gpui::Render for HistoryView {
             .size_full()
             .p_3()
             .gap_2()
-            .bg(bd_gui::canvas_bg())
             .text_color(color(Role::Body))
             .child(
                 row()
@@ -203,19 +203,21 @@ impl gpui::Render for HistoryView {
                     .child(
                         row()
                             .gap_1()
-                            .child(action_button(
-                                "toggle-dnd",
-                                "Do Not Disturb",
-                                if dnd {
-                                    ButtonVariant::Primary
-                                } else {
-                                    ButtonVariant::Secondary
-                                },
-                                ActionAvailability::Ready,
-                                move |_, _, _| {
-                                    dnd_service.send(Action::SetDnd(!dnd));
-                                },
-                            ))
+                            .when(!self.inline, |r| {
+                                r.child(action_button(
+                                    "toggle-dnd",
+                                    "Do Not Disturb",
+                                    if dnd {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Secondary
+                                    },
+                                    ActionAvailability::Ready,
+                                    move |_, _, _| {
+                                        dnd_service.send(Action::SetDnd(!dnd));
+                                    },
+                                ))
+                            })
                             .child(
                                 bd_gui::icon_button(
                                     "close-history",
@@ -320,6 +322,7 @@ pub(super) struct Surfaces {
     history: Option<WindowHandle<HistoryView>>,
     opening_history: bool,
     bottom_panel: bool,
+    inline: bool,
     failed_revision: Option<u64>,
 }
 impl Surfaces {
@@ -342,11 +345,21 @@ impl Surfaces {
             let _ = handle.update(cx, |_, w, _| w.remove_window());
         }
     }
+    pub(super) fn set_inline(&mut self, inline: bool, cx: &mut Context<super::panel::Panel>) {
+        if self.inline == inline {
+            return;
+        }
+        self.inline = inline;
+        self.failed_revision = None;
+        if let Some(handle) = self.toast.take() {
+            let _ = handle.update(cx, |_, w, _| w.remove_window());
+        }
+    }
     pub(super) fn refresh(&mut self, service: &Handle, cx: &mut Context<super::panel::Panel>) {
         let snapshot = service.snapshot();
         let revision = snapshot.active.last().map(|n| n.revision);
         // Do Not Disturb suppresses popup banners while keeping notifications in the center.
-        let show_toast = revision.is_some() && !snapshot.dnd;
+        let show_toast = revision.is_some() && !snapshot.dnd && !self.inline;
         if let Some(handle) = self.toast.take() {
             if show_toast {
                 if handle.update(cx, |_, _, cx| cx.notify()).is_ok() {
@@ -386,7 +399,10 @@ impl Surfaces {
                 let _ = weak.update(cx, |panel, cx| {
                     panel.notification_surfaces.opening_toast = false;
                     match result {
-                        Ok(handle) if panel.notification_surfaces.bottom_panel == bottom => {
+                        Ok(handle)
+                            if panel.notification_surfaces.bottom_panel == bottom
+                                && !panel.notification_surfaces.inline =>
+                        {
                             panel.notification_surfaces.toast = Some(handle)
                         }
                         Ok(handle) => {
@@ -425,13 +441,22 @@ impl Surfaces {
             return;
         }
         service.send(Action::MarkRead);
-        let options = origin.options("org.babydragon.notifications", 460., 560.);
+        let snapshot = service.snapshot();
+        let height = if self.inline {
+            (140. + 112. * snapshot.active.len() as f32 + 70. * snapshot.history.len() as f32)
+                .clamp(190., 560.)
+        } else {
+            560.
+        };
+        let options = origin.options("org.babydragon.notifications", 460., height);
         let service = service.clone();
+        let inline = self.inline;
         self.opening_history = true;
         let opening = cx.open_window(options, move |_, cx| {
             cx.new(|_| HistoryView {
                 service,
                 bottom: origin.bottom,
+                inline,
             })
         });
         cx.spawn(async move |weak, cx| {

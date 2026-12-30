@@ -5,7 +5,6 @@ use gpui::{
     Animation, AnimationExt, App, IntoElement, Styled, Window, WindowBackgroundAppearance,
     WindowBounds, WindowKind, div, layer_shell::Anchor, prelude::*, px, size,
 };
-use std::time::Duration;
 
 const PANEL_HEIGHT: f32 = 44.;
 const GAP: f32 = 4.;
@@ -120,13 +119,14 @@ pub(super) fn reveal(
                 .relative()
                 .size_full()
                 .rounded(px(16.))
+                .bg(bd_gui::canvas_bg())
                 .overflow_hidden()
                 .border_1()
                 .border_color(color(Role::Border).opacity(0.75))
                 .child(content)
                 .with_animation(
                     "panel-popover-enter",
-                    Animation::new(Duration::from_millis(170)).with_easing(gpui::ease_out_quint()),
+                    Animation::new(bd_gui::motion::ENTER).with_easing(gpui::ease_out_quint()),
                     move |d, progress| {
                         d.top(px(if bottom { 10. } else { -10. } * (1. - progress)))
                             .opacity(progress)

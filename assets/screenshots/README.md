@@ -24,3 +24,12 @@ applications; no host application or real personal media is opened. Captures
 use the existing guarded appearance-capture Wayland example without UI
 retouching. task-menu.png and workspace-overview.png are historical evidence
 from the previous panel presentation, not the current visual identity.
+
+## Split checkpoint
+
+`split-rest.png`, `split-apps.png`, `split-search.png`, `split-media.png`, `split-notice.png`, `split-calendar.png`, `split-history.png`, `split-settings.png` and `split-apps-light.png` are real 1280 × 800 nested frames from the Split smoke. The MPRIS fixture publishes only synthetic metadata and controls; no audio is played or user media opened. Audio status comes from a private read-only fixture; unbacked controls report unavailable.
+
+    ./scripts/daily-driver-smoke --split
+    ./scripts/daily-driver-smoke --split-light
+
+The older named captures remain evidence of the optional single-edge Islands and Panel modes.

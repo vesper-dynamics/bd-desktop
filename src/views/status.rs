@@ -55,7 +55,7 @@ impl gpui::Render for StatusView {
             .size_full()
             .p_3()
             .gap_2()
-            .bg(bd_gui::canvas_bg())
+            .when(self.panel_origin.is_none(), |d| d.bg(bd_gui::canvas_bg()))
             .text_color(color(Role::Body))
             .child(
                 row()
@@ -91,13 +91,7 @@ impl gpui::Render for StatusView {
                                             .child("Network"),
                                     ),
                             )
-                            .child(div().text_size(px(12.)).child(network_text))
-                            .child(
-                                div()
-                                    .text_size(px(10.))
-                                    .text_color(color(Role::Muted))
-                                    .child("Read-only"),
-                            ),
+                            .child(div().text_size(px(12.)).child(network_text)),
                     )
                     .child(
                         card()
@@ -107,21 +101,21 @@ impl gpui::Render for StatusView {
                             .flex_col()
                             .gap_1()
                             .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Power"),
+                                row()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(icon_view(Icon::Battery, 15., Role::Accent))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .child("Power"),
+                                    ),
                             )
                             .child(div().text_size(px(12.)).child(power_text))
                             .when_some(s.battery, |d, pct| {
                                 d.child(progress_bar(f32::from(pct) / 100., Role::Accent))
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(10.))
-                                    .text_color(color(Role::Muted))
-                                    .child("Read-only"),
-                            ),
+                            }),
                     ),
             );
 
@@ -200,7 +194,20 @@ impl gpui::Render for StatusView {
                         .h(px(24.))
                         .flex()
                         .items_center()
-                        .child(progress_bar(f32::from(audio.volume) / 100., Role::Accent))
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(20.))
+                                .rounded_full()
+                                .bg(color(Role::Raised))
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .rounded_full()
+                                        .w(gpui::relative(f32::from(audio.volume.min(100)) / 100.))
+                                        .bg(color(Role::Accent)),
+                                ),
+                        )
                         .child(
                             canvas(move |b, _, _| capture.set(b), |_, (), _, _| {})
                                 .absolute()
@@ -286,7 +293,7 @@ impl gpui::Render for StatusView {
                         } else if self.service.controls() {
                             "Audio output is unavailable; controls disabled."
                         } else {
-                            "Read-only audio status (enable --audio-controls to adjust)."
+                            "Audio controls unavailable in this session."
                         }),
                 );
         } else {
@@ -337,7 +344,7 @@ impl StatusSurface {
         {
             return;
         }
-        let height = if notifications.is_some() { 385. } else { 340. };
+        let height = if notifications.is_some() { 300. } else { 260. };
         let options = origin.options("org.babydragon.status", 420., height);
         let service = service.clone();
         self.opening = true;

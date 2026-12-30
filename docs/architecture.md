@@ -41,3 +41,11 @@ The shared system-status worker samples actual audio status; no hardware-event
 path enqueues an AudioAction. The OSD is a non-reserving overlay with no pointer
 or keyboard input, a finite lifetime and no effect actions. The shell does
 not operate a keyring or own credentials; see [production gates](session-security.md).
+
+## Split presentation
+
+The saved `split` preset owns one service-backed Panel entity and two Wayland layer surfaces: top information/Spaces/system controls, bottom app dock/independent media mini. Both retain existing service workers and the explicit layout-save contract. Actual capsule bounds define pointer input regions; optional reserved zones operate independently of the wallpaper. The top-centre information island presents a finite latest-notification pulse and retains the ordinary session history; the corner toast is suppressed only in Split. The mini validates MPRIS owner, current track and playback before allowing transport. It never plays audio itself.
+
+The click-launched compact palette temporarily takes the compositor's exclusive overlay keyboard focus so typing works immediately, while ordinary status and toast surfaces remain on-demand/passive. Escape or the explicit close control releases it; the compositor restores the previous workspace focus. This is a scoped exception for an explicitly invoked command surface, not a permanent keyboard grab. Search currently ranks installed applications and their metadata; new providers must be bounded and respect the existing effect contract.
+
+`bd-gui::motion` provides a shared interruptible scalar; Split requests display frames only while morphing. No host session installation, new compositor dependency, or disposable-space isolation is implemented here.

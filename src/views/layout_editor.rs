@@ -113,6 +113,77 @@ impl LayoutView {
         cx.notify();
     }
     fn applets(&self, cx: &mut Context<Self>) -> gpui::Div {
+        if self.draft.presentation == Presentation::Split {
+            return col()
+                .gap_3()
+                .flex_1()
+                .min_h(px(0.))
+                .child(
+                    card()
+                        .p_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child("Top islands")
+                        .child(
+                            div()
+                                .text_color(color(Role::Muted))
+                                .text_size(px(12.))
+                                .child("Spaces · Date & notifications · System controls"),
+                        ),
+                )
+                .child(
+                    card()
+                        .p_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child("Bottom dock")
+                        .child(
+                            div()
+                                .text_color(color(Role::Muted))
+                                .text_size(px(12.))
+                                .child("Apps and interactive media when active"),
+                        )
+                        .children(
+                            [
+                                Applet::Pins,
+                                Applet::Tasks,
+                                Applet::Tray,
+                                Applet::ShowDesktop,
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, a)| {
+                                let enabled = self.draft.applets.contains(&a);
+                                row()
+                                    .id(("split-visible", i))
+                                    .justify_between()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(a.label())
+                                    .child(action_button(
+                                        "toggle",
+                                        if enabled { "On" } else { "Off" },
+                                        if enabled {
+                                            ButtonVariant::Primary
+                                        } else {
+                                            ButtonVariant::Secondary
+                                        },
+                                        ActionAvailability::Ready,
+                                        cx.listener(move |v, _, _, cx| {
+                                            if enabled {
+                                                v.draft.remove(a);
+                                            } else {
+                                                v.draft.add(a);
+                                            }
+                                            cx.notify();
+                                        }),
+                                    ))
+                            }),
+                        ),
+                );
+        }
         let selected = self.draft.applets.clone();
         row()
             .items_stretch()
@@ -390,7 +461,7 @@ impl gpui::Render for LayoutView {
                                     } else {
                                         ButtonVariant::Secondary
                                     },
-                                    ActionAvailability::Ready,
+                                    Self::ready(self.draft.presentation != Presentation::Split),
                                     cx.listener(move |v, _, _, cx| {
                                         v.draft.edge = edge;
                                         cx.notify()
@@ -469,21 +540,35 @@ impl gpui::Render for LayoutView {
                             cx.notify()
                         }),
                     ))
-                    .when(self.draft.presentation != Presentation::Islands, |r| {
-                        r.child(action_button(
-                            "rounded-glass",
-                            "Rounded glass",
-                            if self.draft.rounded {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Secondary
-                            },
-                            ActionAvailability::Ready,
-                            cx.listener(|v, _, _, cx| {
-                                v.draft.rounded = !v.draft.rounded;
-                                cx.notify()
-                            }),
-                        ))
+                    .when(
+                        !matches!(
+                            self.draft.presentation,
+                            Presentation::Islands | Presentation::Split
+                        ),
+                        |r| {
+                            r.child(action_button(
+                                "rounded-glass",
+                                "Rounded glass",
+                                if self.draft.rounded {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Secondary
+                                },
+                                ActionAvailability::Ready,
+                                cx.listener(|v, _, _, cx| {
+                                    v.draft.rounded = !v.draft.rounded;
+                                    cx.notify()
+                                }),
+                            ))
+                        },
+                    )
+                    .when(self.draft.presentation == Presentation::Split, |r| {
+                        r.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(color(Role::Muted))
+                                .child("Top islands · bottom dock"),
+                        )
                     })
                     .when(self.draft.presentation == Presentation::Islands, |r| {
                         r.child(

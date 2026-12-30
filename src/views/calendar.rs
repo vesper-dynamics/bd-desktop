@@ -58,7 +58,7 @@ impl gpui::Render for Calendar {
             .size_full()
             .p_3()
             .gap_1()
-            .bg(bd_gui::canvas_bg())
+            .when(self.panel_origin.is_none(), |d| d.bg(bd_gui::canvas_bg()))
             .text_color(color(Role::Body))
             .child(
                 row()

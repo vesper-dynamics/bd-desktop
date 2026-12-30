@@ -10,23 +10,27 @@ The shell brings together live workspace controls, pinned applications, shared a
 
 **Development snapshot.** Run the cooperating shell safely inside an existing desktop; the native compositor path remains experimental. This is not a production login or authentication environment.
 
-![Actual Baby Dragon nested desktop in Material Dark with floating islands, Apps grid and Vesper Dusk wallpaper](assets/screenshots/desktop.png)
+![Actual Baby Dragon Split desktop in Material Dark with Apps grid and Vesper Dusk wallpaper](assets/screenshots/split-apps.png)
 
-*Actual 1280 × 800 nested Wayland capture in Material Dark with the optional islands presentation and staged Baby Dragon application entries. No host desktop, user files or mockup.*
+*Actual 1280 × 800 nested Wayland capture of Split in Material Dark with staged app entries. The search input stays at the bottom. No host desktop, user files or mockup.*
 
-![Actual Material Light shell with the same floating islands and Apps grid](assets/screenshots/desktop-light.png)
+![Actual Material Light Split shell and Apps grid](assets/screenshots/split-apps-light.png)
 
-The shell shares the [Baby Dragon UX direction](https://github.com/vesper-dynamics/baby-dragon/blob/main/docs/ux-design-direction.md): familiar Material Symbols, neutral light/dark colors, calm content-first surfaces and panels anchored to the controls that opened them. Personal Vesper themes remain independent. The optional rounded islands are available today; true backdrop blur, live window thumbnails and per-display side placement are future work.
+![Actual interactive media mini beside the dynamic app dock](assets/screenshots/split-media.png)
+
+The shell shares the [Baby Dragon UX direction](https://github.com/vesper-dynamics/baby-dragon/blob/main/docs/ux-design-direction.md): familiar Material Symbols, neutral light/dark colors, calm content-first surfaces and panels anchored to the controls that opened them. Personal Vesper themes remain independent. Split, the conventional panel, dock and rounded islands are available today; true backdrop blur, live window thumbnails and per-display side placement are future work.
 
 From sibling checkouts, launch the complete nested development session:
 
 ```sh
-../baby-dragon/scripts/nested-desktop shared saved
+../baby-dragon/scripts/nested-desktop shared saved --split
 ```
 
 The launcher follows shared appearance and saved panel placement, with a private Wayland window and session bus. No login-manager changes or installation. [Family project mark](assets/repo-mark.svg) · [Verification](HANDOFF.md)
 
 ## Try it
+
+Choose **Split** in Settings → Taskbar → Style and Save to persist it, or use the temporary `--split` launch switch. Spaces are currently ordinary workspaces (hidden when there is only one). Top centre is date/calendar/notifications, top right is system controls only, and active bd-player playback opens a separate mini beside the app dock. Click Apps for the grid; type to shrink to search results above the input. Super+Space uses the same compact view via the session shortcut. Search is currently installed application metadata, not yet a universal file/command provider.
 
 Keep sibling bd-gui, bd-theme and bd-search checkouts. Rust 1.100.1 on Linux.
 
@@ -104,7 +108,7 @@ WAYLAND_DISPLAY=bd-dragon-1 cargo run --locked -- --panel --reserve --live-tasks
 
 Live task titles are read only from that explicitly selected private nested socket, never from Plasma. Metadata updates atomically on protocol Done and disappears on Closed. The manually launched panel is read-only. When explicitly launched by bd-compositor with --shell-program, the private control capability enables task buttons and workspace pills when multiple workspaces are enabled or in use; the active window button minimizes, an inactive or minimized window button switches/restores focus.
 
-Up/Down navigates enabled results; Enter previews then a separate Enter confirms, Escape cancels the preview or closes the launcher. An opt-in `--single-enter` launches directly on Enter. Holding Enter never repeatedly launches. To enable terminal entries, configure a terminal executable and any literal prefix arguments:
+Up/Down navigates enabled results; the compact palette launches on one deliberate Enter or click, and Escape closes it. Legacy preview retains separate review; `--single-enter` opts into direct Enter there. Holding Enter never repeatedly launches. To enable terminal entries, configure a terminal executable and any literal prefix arguments:
 
 ```sh
 cargo run --locked -- --launcher --terminal-program foot
@@ -116,7 +120,7 @@ The command preview includes the terminal, original argv and declared working di
 
 For the interactive panel, build this project and run the cooperating-shell example in [bd-compositor](https://github.com/vesper-dynamics/bd-compositor#cooperating-shell-with-live-task-controls). Ordinary nested applications never inherit the shell control capability from the launcher. No control request is produced by a snapshot, search, or passive observation. The integration map's optional nested smoke test verified both a real GPUI window and mapped panel plus the compositor controls in a separate virtual KWin session.
 
-### Configurable panel, dock and islands
+### Configurable panel, dock, islands and Split
 
 ![Actual Settings Taskbar page, with placement, dock style, auto-hide, clock/date format, workspaces and reorderable items](assets/screenshots/panel-layout.png)
 

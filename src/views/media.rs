@@ -292,7 +292,6 @@ impl gpui::Render for ActivityView {
             .size_full()
             .p_3()
             .gap_3()
-            .bg(bd_gui::canvas_bg())
             .text_color(color(Role::Body))
             .child(
                 row()

@@ -107,19 +107,23 @@ def dbus_notify(app_name, summary, body, replaces=0, timeout=0):
 
 
 # 1. Wait for wallpaper + bottom panel to map and reserve 44px.
-wait(lambda: snapshot()["mapped_panels"] == 1 and snapshot()["mapped_layers"] >= 2, "panel and wallpaper")
+split = os.environ.get("GALLERY_MODE", "").startswith("--split")
+wait(lambda: snapshot()["mapped_panels"] >= 1 and snapshot()["mapped_layers"] >= (3 if split else 2), "panel and wallpaper")
 state = snapshot()
 out_w, out_h = state["output_width"], state["output_height"]
 assert out_w == 1280 and out_h == 800, state
-gallery = os.environ.get("GALLERY_MODE", "test") != "test"
-if gallery:
+gallery = os.environ.get("GALLERY_MODE", "test") != "test" and not split
+if split:
+    print("Split surface state:", state, flush=True)
+    assert state["work_height"] < out_h - 54, state
+elif gallery:
     rect = state["panel_rects"][0]
     assert rect["x"] == 12 and rect["y"] == 746 and rect["width"] == 1256, state
     assert state["work_height"] == rect["y"] - 8, state
 else:
     assert state["work_height"] == out_h - 44, state
 assert state["outputs"] and state["outputs"][0]["primary"], state
-panel_y = state["panel_rects"][0]["y"] + state["panel_rects"][0]["height"] // 2 if gallery else out_h - 22
+panel_y = state["panel_rects"][0]["y"] + state["panel_rects"][0]["height"] // 2 if gallery or split else out_h - 22
 
 # Locate nested compositor window inside virtual KWin.
 query = subprocess.Popen(
@@ -149,6 +153,73 @@ offset = (values["x"], values["y"] + values["height"] - state["output_height"])
 def click(x, y):
     key("click", x + offset[0], y + offset[1])
 
+
+if split:
+    base = snapshot()["mapped_layers"]
+    shot("split-rest")
+    click(640, 26)
+    wait(lambda: snapshot()["mapped_layers"] == base + 1, "top-center calendar")
+    shot("split-calendar")
+    click(640, 26)
+    wait(lambda: snapshot()["mapped_layers"] == base, "calendar closed")
+    dbus_notify("Vesper Edit", "Build complete", "Synthetic private notification", timeout=10000)
+    time.sleep(.7)
+    assert snapshot()["mapped_layers"] == base, "split should avoid duplicate corner toast"
+    shot("split-notice")
+    time.sleep(5.0)
+    key("motion", 640 + offset[0], 26 + offset[1])
+    time.sleep(.4)
+    shot("split-hover")
+    # Open the notification history directly from the information island.
+    click(710, 26)
+    wait(lambda: snapshot()["mapped_layers"] == base + 1, "notification history")
+    key("motion", 640 + offset[0], 350 + offset[1])
+    shot("split-history")
+    click(710, 26)
+    wait(lambda: snapshot()["mapped_layers"] == base, "history closed")
+    print("PASS split information island, calendar, notification pulse and retained history", flush=True)
+    key("motion", 640 + offset[0], 200 + offset[1])
+    click(540, panel_y)
+    wait(lambda: snapshot()["mapped_layers"] == base + 1, "split launcher")
+    key("motion", 640 + offset[0], 200 + offset[1])
+    shot("split-apps")
+    assert snapshot()["exclusive_layer_focused"], "launcher must capture typing when opened"
+    key("files")
+    shot("split-search")
+    key("escape")
+    wait(lambda: snapshot()["mapped_layers"] == base, "launcher closed")
+    click(1207, 26)
+    wait(lambda: snapshot()["mapped_layers"] == base + 1, "split quick settings")
+    key("motion", 640 + offset[0], 200 + offset[1])
+    shot("split-settings")
+    click(1207, 26)
+    wait(lambda: snapshot()["mapped_layers"] == base, "quick settings closed")
+    print("PASS app drawer and quick settings have independent anchors", flush=True)
+    # Real app projection on the isolated bus. The mini appears separately from the app dock.
+    fixture = subprocess.Popen(["python3", os.environ["ROOT"] + "/scripts/split-media-fixture.py"], env=nested)
+    try:
+        wait(lambda: (root / "mini-ready").exists(), "private media fixture")
+        time.sleep(2.5)
+        shot("split-media")
+        # Media controls are deliberately clicked in the rendered mini (not sent directly via D-Bus).
+        click(970, panel_y)
+        wait(lambda: (root / "mini-action").exists(), "interactive media mini")
+        assert (root / "mini-action").read_text() == "Pause"
+        print("PASS actual interactive media mini", flush=True)
+    finally:
+        fixture.terminate()
+        fixture.wait(timeout=5)
+    time.sleep(2)
+    shot("split-media-gone")
+    # Switch back to a legacy panel via the same saved Settings layout path.
+    cfg=json.loads(layout_path.read_text())
+    cfg["presentation"]="panel"
+    # No active notifications should be shown again as legacy corner toasts.
+    time.sleep(5)
+    layout_path.write_text(json.dumps(cfg))
+    wait(lambda: snapshot()["mapped_layers"] == 2 and snapshot()["work_height"] == out_h - 44, "legacy panel restored")
+    print("PASS legacy panel restored without restarting services", flush=True)
+    raise SystemExit(0)
 
 if gallery:
     # All captures are actual frames from the private nested compositor.
