@@ -150,6 +150,12 @@ impl Panel {
     ) -> impl IntoElement {
         use crate::shell_control::Action;
         use bd_gui::{Icon, icon_button, motion};
+        // A layer input region can lose the entire seat pointer before GPUI
+        // emits a child hover transition. Its window-level hover state is
+        // authoritative when the cursor leaves all top capsules.
+        if self.info_hover && !window.is_window_hovered() {
+            self.info_hover = false;
+        }
         let bounds: IslandBounds = Default::default();
         let mut spaces = row().gap_1().items_center();
         let mut has_spaces = false;
@@ -166,6 +172,7 @@ impl Panel {
                     },
                     ActionAvailability::Ready,
                     cx.listener(move |p, _, _, cx| {
+                        p.close_other_popovers(None, cx);
                         if let Some(control) = &p.control {
                             let _ = control.send(Action::Workspace { index });
                         }
@@ -183,6 +190,7 @@ impl Panel {
                     )
                     .on_click(cx.listener(|p, e, w, cx| {
                         let origin = p.menu_origin(e, w, cx);
+                        p.close_other_popovers(None, cx);
                         p.toggle_overview(Some(origin), cx);
                     })),
                 );

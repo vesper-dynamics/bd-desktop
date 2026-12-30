@@ -170,6 +170,21 @@ if split:
     key("motion", 640 + offset[0], 26 + offset[1])
     time.sleep(.4)
     shot("split-hover")
+    # Leaving the entire layer (not just moving to a sibling control) must
+    # retract the bell without changing the clock's location.
+    key("motion", 640 + offset[0], 400 + offset[1])
+    time.sleep(.45)
+    shot("split-hover-leave")
+    from PIL import Image
+    def island_edge(name):
+        with Image.open(logs / (name + ".png")) as im:
+            pixels = im.convert("RGB")
+            # These points are between the extended and resting edges.
+            return tuple(pixels.getpixel((x, 25)) for x in (550, 730))
+    assert island_edge("split-hover") != island_edge("split-rest"), "bell did not extend"
+    assert island_edge("split-hover-leave") == island_edge("split-rest"), "bell remained after leaving the layer"
+    key("motion", 640 + offset[0], 26 + offset[1])
+    time.sleep(.35)
     # Open the notification history directly from the information island.
     click(710, 26)
     wait(lambda: snapshot()["mapped_layers"] == base + 1, "notification history")
@@ -192,8 +207,11 @@ if split:
     wait(lambda: snapshot()["mapped_layers"] == base + 1, "split quick settings")
     key("motion", 640 + offset[0], 200 + offset[1])
     shot("split-settings")
-    click(1207, 26)
-    wait(lambda: snapshot()["mapped_layers"] == base, "quick settings closed")
+    # A click *inside* Quick Settings must not dismiss it.
+    click(930, 190)
+    assert snapshot()["mapped_layers"] == base + 1, "quick setting dismissed inside its bounds"
+    click(640, 400)
+    wait(lambda: snapshot()["mapped_layers"] == base, "quick settings dismissed by outside click")
     print("PASS app drawer and quick settings have independent anchors", flush=True)
     # Real app projection on the isolated bus. The mini appears separately from the app dock.
     fixture = subprocess.Popen(["python3", os.environ["ROOT"] + "/scripts/split-media-fixture.py"], env=nested)

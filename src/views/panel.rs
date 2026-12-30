@@ -403,6 +403,7 @@ impl Panel {
     }
 
     pub(super) fn open_app_review(&mut self, id: &str, origin: Origin, cx: &mut Context<Self>) {
+        self.close_other_popovers(Some(PopoverSlot::Launcher), cx);
         if self.opening {
             return;
         }
@@ -565,6 +566,7 @@ impl Panel {
     }
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.close_other_popovers(None, cx);
         self.close_other_popovers(None, cx);
         if let Some(app) = self
             .catalog
@@ -863,6 +865,7 @@ impl Panel {
                                 panel.open_app_review(desktop_id, origin, cx);
                             }
                             ClickIntent::Minimize(id) => {
+                                panel.close_other_popovers(None, cx);
                                 if let Some(control) = &panel.control
                                     && !control.send(Action::Minimize { id: id.clone() })
                                 {
@@ -870,6 +873,7 @@ impl Panel {
                                 }
                             }
                             ClickIntent::Activate(id) => {
+                                panel.close_other_popovers(None, cx);
                                 if let Some(control) = &panel.control
                                     && !control.send(Action::Activate { id: id.clone() })
                                 {
@@ -1224,6 +1228,7 @@ impl Panel {
                         cx.new(|_| PinHint(label.into())).into()
                     })
                     .on_click(cx.listener(|panel, _, _, cx| {
+                        panel.close_other_popovers(None, cx);
                         if let Some(control) = &panel.control
                             && !control.send(crate::shell_control::Action::ShowDesktop)
                         {
