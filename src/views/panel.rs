@@ -630,6 +630,7 @@ impl Panel {
             return;
         }
         let section = self.status_surface.section();
+        let from_popover = self.status_surface.is_open();
         let mut spec = self.settings_spec(Some(page));
         spec.args
             .extend(["--panel".into(), origin.grown(size).to_arg()]);
@@ -650,7 +651,7 @@ impl Panel {
                         shown = true;
                         panel.status_surface.refresh(cx);
                         // Dismissed while Settings was starting: stay closed.
-                        if !panel.status_surface.is_open() {
+                        if from_popover && !panel.status_surface.is_open() {
                             panel.settings_launch.end_panel();
                         }
                         panel.status_surface.close(cx);
@@ -677,7 +678,7 @@ impl Panel {
             let _ = weak.update(cx, |panel, cx| {
                 // Settings that cannot show a panel still opens, as a window.
                 let failed = panel.settings_launch.end_panel() && !shown;
-                if failed && panel.status_surface.is_open() {
+                if failed && (panel.status_surface.is_open() || !from_popover) {
                     panel.settings_launch.forget();
                     panel.open_settings_page(Some(page), cx);
                 }
@@ -685,6 +686,22 @@ impl Panel {
             });
         })
         .detach();
+    }
+    /// The gear opens Settings beneath itself, where quick settings would be.
+    pub(super) fn open_settings_here(
+        &mut self,
+        event: &gpui::ClickEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The second half of a double-click must not close it again.
+        if event.click_count() > 1 || self.close_settings_panel() {
+            return;
+        }
+        let origin = self.menu_origin(event, window, cx);
+        let size = super::status::popover_size(self.notifications.is_some(), self.control.as_ref());
+        self.close_other_popovers(Some(PopoverSlot::Status), cx);
+        self.grow_settings("Appearance", origin, size, cx);
     }
     /// Quick settings' own icons close the grown panel, like the popover.
     pub(super) fn close_settings_panel(&mut self) -> bool {

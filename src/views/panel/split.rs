@@ -412,7 +412,7 @@ impl Panel {
                 if section == StatusTrigger::Sound {
                     system = system.child(
                         icon_button("split-settings", Icon::Settings, "Settings", false)
-                            .on_click(cx.listener(|p, _, _, cx| p.open_settings(cx))),
+                            .on_click(cx.listener(|p, e, w, cx| p.open_settings_here(e, w, cx))),
                     );
                 }
             }

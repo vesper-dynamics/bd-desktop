@@ -35,6 +35,15 @@ pub(super) struct StatusView {
     power_busy: bool,
     power_notice: String,
 }
+/// Quick settings with everything it shows in this session.
+pub(super) fn popover_size(
+    notifications: bool,
+    control: Option<&crate::shell_control::ShellControl>,
+) -> (f32, f32) {
+    let native = control.is_some_and(|c| c.snapshot().native_session);
+    let height = if notifications { 280. } else { 240. } + if native { 130. } else { 0. };
+    (420., height)
+}
 impl StatusView {
     pub(super) fn fixture() -> Self {
         Self {
@@ -539,16 +548,8 @@ impl StatusSurface {
         settled: bool,
         cx: &mut Context<super::panel::Panel>,
     ) {
-        let height = if notifications.is_some() { 280. } else { 240. }
-            + if control
-                .as_ref()
-                .is_some_and(|c| c.snapshot().native_session)
-            {
-                130.
-            } else {
-                0.
-            };
-        let mut options = origin.options("org.babydragon.status", 420., height);
+        let (width, height) = popover_size(notifications.is_some(), control.as_ref());
+        let mut options = origin.options("org.babydragon.status", width, height);
         crate::settings_panel::take_keyboard(&mut options);
         let panel = cx.entity().downgrade();
         self.active = Some(section);

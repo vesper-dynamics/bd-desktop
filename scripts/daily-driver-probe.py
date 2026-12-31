@@ -297,11 +297,26 @@ if split:
     click(1135, 26)
     wait(lambda: layers(0, False), "the icon closed the panel")
     time.sleep(1.2)
-    # The gear turns the panel into the ordinary window.
-    click(1135, 26)
-    wait(lambda: layers(1, False), "quick settings before the gear test")
-    grow()
+    # The gear opens the panel beneath itself, and closes it again.
     click(1207, 26)
+    wait(lambda: layers(1, True), "the gear opened the panel")
+    time.sleep(.8)
+    shot("split-gear")
+    click(1207, 26)
+    wait(lambda: layers(0, False), "the gear closed the panel")
+    time.sleep(1.2)
+    click(1207, 26)
+    wait(lambda: layers(1, True), "the gear opened the panel again")
+    time.sleep(.8)
+    key("escape")
+    wait(lambda: layers(1, False), "back to quick settings from the gear")
+    key("escape")
+    wait(lambda: layers(0, False), "quick settings closed after the gear")
+    # Settings in the dock turns the panel into the ordinary window.
+    click(1135, 26)
+    wait(lambda: layers(1, False), "quick settings before the dock test")
+    grow()
+    click(712, panel_y)
     kept = wait(lambda: snapshot()["mapped_layers"] == base and snapshot()["windows"], "panel became a window")
     assert len(kept) == 1, kept
     shot("split-connectivity-settings")
@@ -319,9 +334,9 @@ if split:
         assert len(now) == 1, now
         return now[0]["id"], (place["x"], place["y"])
     for how in ("button", "header"):
-        click(1135, 26)
-        wait(lambda: layers(1, False), "quick settings before detaching")
-        grow()
+        click(1207, 26)
+        wait(lambda: layers(1, True), "the gear opened the panel to detach")
+        time.sleep(.8)
         if how == "button":
             click(1249, 77)
         else:
@@ -380,8 +395,8 @@ if split:
     click(640, 400)
     wait(lambda: snapshot()["mapped_layers"] == base, "session popup dismissed")
     # Real Settings lifecycle: repeated entry points reuse one process/window.
-    click(1207, 26)
-    click(1207, 26)
+    click(712, panel_y)
+    click(712, panel_y)
     opened = wait(lambda: snapshot()["windows"], "Settings mapped")
     assert len(opened) == 1, opened
     settings_id = opened[0]["id"]
@@ -409,14 +424,14 @@ if split:
     control({"kind": "close", "id": settings_id})
     wait(lambda: not snapshot()["windows"], "Settings closed")
     time.sleep(.5)
-    click(1207, 26)
+    click(712, panel_y)
     reopened = wait(lambda: snapshot()["windows"], "Settings reopened")
     assert len(reopened) == 1 and reopened[0]["id"] != settings_id, reopened
     control({"kind": "close", "id": reopened[0]["id"]})
     wait(lambda: not snapshot()["windows"], "Settings closed again")
     print("PASS single Settings window; dock/gear reuse, restore and relaunch", flush=True)
     # Pointer snap and restore using the actual GPUI drag handle.
-    click(1207, 26)
+    click(712, panel_y)
     win = wait(lambda: next((w for w in snapshot()["windows"] if w.get("committed_geometry") and w["active"]),None), "Settings ready to drag")
     wid=win["id"]
     original=win["committed_geometry"]

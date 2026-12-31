@@ -175,6 +175,14 @@ mod tests {
         assert_eq!(origin.geometry(540., 460.), (540., 460., 8., 4.));
         origin.x = 1240.;
         assert_eq!(origin.geometry(540., 460.), (540., 460., 732., 4.));
+        // On an ultrawide screen it stays under the icon, not across the desk.
+        let wide = Origin {
+            width: 3440.,
+            height: 1440.,
+            x: 3370.,
+            ..origin
+        };
+        assert_eq!(wide.grown((420., 280.)).left, 3440. - 1120. - INSET);
         // Growing keeps quick settings exactly where it was, inside the panel.
         for x in [60., 640., 1240.] {
             origin.x = x;
