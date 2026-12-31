@@ -50,13 +50,12 @@ values={name:float(re.search(rf'"{name}" d (-?[0-9.]+)',info)[1]) for name in ("
 assert values["width"]==state["output_width"] and 0<=values["height"]-state["output_height"]<=64
 offset=(values["x"],values["y"]+values["height"]-state["output_height"])
 def click(x,y):key("click",x+offset[0],y+offset[1])
-# The two differently sized fixture titles must share one trailing action
-# column when actually rendered by the nested launcher.
+# The shared Apps palette opens centred, just below a top panel.
 click(39,22)
 wait(lambda:snapshot()["mapped_layers"]==2,"real launcher mapped")
 shot("launcher-column")
 area=state["work_area"]
-launcher_x=8
+launcher_x=(state["output_width"]-540)//2
 launcher_y=area["y"]+4
 try:
     from PIL import Image
@@ -65,20 +64,14 @@ except ImportError:
 else:
     with Image.open(logs/"launcher-column.png") as image:
         image=image.convert("RGB")
-        # The launcher is attached to the Applications button at the top-left.
-        assert image.getpixel((launcher_x+20,launcher_y+20)) != image.getpixel((launcher_x+20,launcher_y-1)), "launcher not adjacent to panel"
-        # Its Preview buttons are inset 8px from the Close column by row padding.
-        close_right=launcher_x+522
-        close_y=launcher_y+32
-        border=image.getpixel((close_right,close_y))
-        assert border!=image.getpixel((close_right+1,close_y)), "fixture close border"
-        action_right=close_right-8
-        for center in (launcher_y+124,launcher_y+166):
-            assert image.getpixel((action_right,center))==border, "Preview not right aligned"
-            assert image.getpixel((action_right+1,center))!=border, "Preview extends beyond column"
-        print("PASS differently sized launcher titles share a flush-right Preview column")
+        middle=launcher_y+230
+        outside=image.getpixel((launcher_x-4,middle))
+        assert image.getpixel((launcher_x+4,middle))!=outside, "launcher left edge"
+        assert image.getpixel((launcher_x+535,middle))!=outside, "launcher right edge"
+        assert image.getpixel((launcher_x+544,middle))==outside, "launcher wider than its palette"
+        print("PASS Apps palette is centred below the top panel")
 assert not snapshot()["windows"],"opening launcher unexpectedly launched an app"
-click(launcher_x+494,launcher_y+31)
+click(launcher_x+507,launcher_y+32)
 wait(lambda:snapshot()["mapped_layers"]==1,"launcher closed")
 # A secondary control toggles its own anchored menu, without a window launch.
 clock_x=state["output_width"]-40
@@ -96,19 +89,19 @@ try:
     g=win["committed_geometry"]
     def settings_click(x,y):
         click(g["x"]+x,g["y"]+y-44)
-    settings_click(576,216) # Dock
-    settings_click(678,216) # Stop reserving the entire edge
-    settings_click(406,254) # Three workspaces
-    settings_click(862,407) # Pins before Apps
-    settings_click(378,292) # Pinned apps
+    settings_click(419,254) # Dock
+    settings_click(377,292) # Stop reserving the entire edge
+    settings_click(421,330) # Three workspaces
+    settings_click(862,521) # Pins before Apps
+    settings_click(377,406) # Pinned apps
     shot("pin-page")
     assert not layout.exists(),"draft unexpectedly wrote layout"
     # First app is the alphabetically ordered Other fixture. Each pinned row
     # disappears from the available list; Pinned synthetic then occupies it.
-    settings_click(1172,412)
-    settings_click(1172,412)
+    settings_click(1183,527)
+    settings_click(1183,527)
     shot("pins-added")
-    settings_click(551,411) # Move Pinned synthetic before Other fixture
+    settings_click(548,521) # Move Pinned synthetic before Other fixture
     shot("pins-reordered")
     settings_click(1164,737)
     wait(lambda:layout.exists(),"explicit Settings save wrote layout")
@@ -126,68 +119,46 @@ finally:
 wait(lambda:not snapshot()["windows"],"Settings closed")
 shot("dock-pins")
 rect=snapshot()["panel_rects"][0]
-# Real bottom dock origin includes its centering offset. Open and close the
-# Applications menu directly, then check the trailing calendar control.
-app_x=rect["x"]+207
-click(app_x,rect["y"]+22)
-wait(lambda:snapshot()["mapped_layers"]==2,"bottom dock launcher opened")
-shot("bottom-launcher")
-click(app_x,rect["y"]+22)
-wait(lambda:snapshot()["mapped_layers"]==1,"bottom dock launcher toggled closed")
-clock_x=rect["x"]+rect["width"]-40
-click(clock_x,rect["y"]+22)
-wait(lambda:snapshot()["mapped_layers"]==2,"bottom dock calendar opened")
-shot("bottom-calendar")
-click(clock_x,rect["y"]+22)
-wait(lambda:snapshot()["mapped_layers"]==1,"bottom dock calendar toggled closed")
-# Earlier menu geometry and a real image prove both edge and dock offset.
-try:
-    from PIL import Image
-except ImportError:
-    pass
-else:
-    for name,x,y,w,h in (
-        ("top-calendar",state["output_width"]-360-8,48,360,390),
-        ("bottom-launcher",app_x-270,state["output_height"]-48-460,540,460),
-        ("bottom-calendar",min(clock_x-180,state["output_width"]-360-8),state["output_height"]-48-390,360,390),
-    ):
-        image=Image.open(logs/(name+".png")).convert("RGB")
-        assert image.getpixel((x+w//2,y)) != image.getpixel((x+w//2,y-1)), f"{name} top edge"
-        assert image.getpixel((x+w//2,y+h-1)) != image.getpixel((x+w//2,y+h)), f"{name} bottom edge"
-    print("PASS top and bottom controls open at their own edge and dock offset")
-click(rect["x"]+28,rect["y"]+22)
-wait(lambda:snapshot()["mapped_layers"]==2,"pinned app review opened")
-assert not snapshot()["windows"],"pin opened without explicit launch"
-shot("pin-review")
-# Change only the approved synthetic XDG icon theme in the disposable settings
-# directory while both the panel and preview remain visible.
+from PIL import Image, ImageChops
+def changed(name,before="dock-pins"):
+    """Bounds of what a click drew above the dock, whatever its exact size."""
+    crop=(0,0,state["output_width"],rect["y"])
+    first,second=(Image.open(logs/(n+".png")).convert("RGB").crop(crop) for n in (before,name))
+    return ImageChops.difference(first,second).getbbox()
+# Dock controls open above it and toggle closed from the same button.
+app_x,clock_x,dock_y=rect["x"]+175,rect["x"]+rect["width"]-62,rect["y"]+rect["height"]//2
+for name,x in (("bottom-launcher",app_x),("bottom-calendar",clock_x)):
+    click(x,dock_y)
+    wait(lambda:snapshot()["mapped_layers"]==2,name+" opened")
+    shot(name)
+    left,top,right,bottom=changed(name)
+    print(name,(left,top,right,bottom),"dock",rect,flush=True)
+    assert top>0 and rect["y"]-24<=bottom<rect["y"],name+" is not attached above the dock"
+    if name=="bottom-launcher":
+        assert abs(left+right-state["output_width"])<=4,"Apps palette is not centred"
+    else:
+        assert left<clock_x<right,"calendar is not beside its clock"
+    click(x,dock_y)
+    wait(lambda:snapshot()["mapped_layers"]==1,name+" toggled closed")
+print("PASS dock controls open above the dock, beside their button, and toggle closed")
+# An icon theme change reaches the visible pin without a shell restart.
+def color_count(name,color):
+    image=Image.open(logs/(name+".png")).convert("RGB").crop((rect["x"],rect["y"],rect["x"]+70,rect["y"]+rect["height"]))
+    return sum(1 for pixel in image.getdata() if all(abs(p-q)<8 for p,q in zip(pixel,color)))
+assert color_count("dock-pins",(255,20,20))>60
 settings=root/"config/baby-dragon/settings.json"
 settings.write_text(json.dumps({"icon_theme":"fixture-blue"}))
 time.sleep(2)
-shot("pin-review-icon-blue")
-try:
-    from PIL import Image
-except ImportError:
-    print("Optional screenshot pixel checks skipped: Pillow unavailable")
-else:
-    def color_count(name,region,color):
-        image=Image.open(logs/(name+".png")).convert("RGB").crop(region)
-        return sum(1 for pixel in image.getdata() if all(abs(p-q)<8 for p,q in zip(pixel,color)))
-    panel_region=(rect["x"],rect["y"],rect["x"]+70,rect["y"]+44)
-    pin_x=max(8,min(state["output_width"]-540-8,rect["x"]+28-270))
-    pin_y=state["output_height"]-48-460
-    old_pin_x=(state["output_width"]-540)//2
-    old_pin_y=(state["output_height"]-460)//2
-    review_region=(385-old_pin_x+pin_x,274-old_pin_y+pin_y,427-old_pin_x+pin_x,315-old_pin_y+pin_y)
-    assert color_count("pin-review",panel_region,(255,20,20))>60
-    assert color_count("pin-review",review_region,(255,20,20))>60
-    assert color_count("pin-review-icon-blue",panel_region,(20,240,255))>60
-    assert color_count("pin-review-icon-blue",review_region,(20,240,255))>60
-    print("PASS selected icon theme refreshed actual pin and open launcher")
-pin_x=max(8,min(state["output_width"]-540-8,rect["x"]+28-270))
-pin_y=state["output_height"]-48-460
-click(817-(state["output_width"]-540)//2+pin_x,555-(state["output_height"]-460)//2+pin_y)
-wait(lambda:len(snapshot()["windows"])==1,"explicit Launch selected mapped synthetic pinned app")
+shot("pin-icon-blue")
+assert color_count("pin-icon-blue",(20,240,255))>60
+print("PASS selected icon theme refreshed the actual pin")
+click(rect["x"]+32,dock_y)
+wait(lambda:snapshot()["mapped_layers"]==2,"pinned app review opened")
+shot("pin-review")
+assert not snapshot()["windows"],"pin opened without explicit launch"
+left,top,right,bottom=changed("pin-review","pin-icon-blue")
+click(left+446,top+384) # Launch selected
+wait(lambda:len(snapshot()["windows"])==1,"Launch selected opened the pinned app")
 shot("pinned-app-launched")
 assert json.loads(layout.read_text())==saved
-print("PASS actual Settings draft edits, workspace count, pin add/reorder, explicit Save and live bottom dock replacement, pin review and distinct launch")
+print("PASS actual Settings draft edits, workspace count, pin add/reorder, explicit Save, live dock replacement and pinned launch")

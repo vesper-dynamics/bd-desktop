@@ -1,6 +1,9 @@
 //! Split shell presentation and shared service-backed island lifecycle.
 use super::*;
 
+pub(super) const TOP_GAP: f32 = 6.;
+pub(super) const TOP_HEIGHT: f32 = 40.;
+
 impl Panel {
     pub(super) fn is_top(&self, window: &Window) -> bool {
         self.top_id == Some(window.window_handle().window_id())
@@ -25,7 +28,7 @@ impl Panel {
             let any: gpui::AnyWindowHandle = handle.into();
             if any
                 .update(cx, |_, w, _| {
-                    w.set_exclusive_zone(px(if reserve { 46. } else { 0. }))
+                    w.set_exclusive_zone(px(if reserve { TOP_GAP + TOP_HEIGHT } else { 0. }))
                 })
                 .is_ok()
             {
@@ -645,7 +648,7 @@ fn split_top_options(reserve: bool) -> Option<gpui::WindowOptions> {
         "org.babydragon.split-information",
         DesktopRole::Panel {
             edge: Edge::Top,
-            thickness: 40.,
+            thickness: TOP_HEIGHT,
             reserve_space: reserve,
         },
     )
@@ -654,8 +657,8 @@ fn split_top_options(reserve: bool) -> Option<gpui::WindowOptions> {
     .ok()?;
     options.window_background = WindowBackgroundAppearance::Transparent;
     if let gpui::WindowKind::LayerShell(layer) = &mut options.kind {
-        layer.margin = Some((px(6.), px(12.), px(0.), px(12.)));
-        layer.exclusive_zone = Some(px(if reserve { 46. } else { 0. }));
+        layer.margin = Some((px(TOP_GAP), px(12.), px(0.), px(12.)));
+        layer.exclusive_zone = Some(px(if reserve { TOP_GAP + TOP_HEIGHT } else { 0. }));
     }
     Some(options)
 }

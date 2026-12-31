@@ -7,7 +7,7 @@ use bd_desktop::{
 };
 use std::{path::PathBuf, thread, time::Duration};
 
-const APPS: [(&str, &str); 14] = [
+const APPS: [(&str, &str); 15] = [
     ("org.babydragon.launcher.window.desktop", "bd-desktop"),
     ("org.babydragon.activity.desktop", "bd-desktop"),
     ("org.babydragon.weft.desktop", "weft"),
@@ -17,6 +17,7 @@ const APPS: [(&str, &str); 14] = [
     ("org.babydragon.convert.desktop", "bd-convert"),
     ("org.babydragon.mp3diags.desktop", "bd-mp3diags"),
     ("org.babydragon.files.desktop", "bd-files"),
+    ("org.babydragon.ember.desktop", "bd-ember"),
     ("org.babydragon.monitor.desktop", "bd-monitor"),
     ("org.babydragon.viewer.desktop", "bd-viewer"),
     ("org.babydragon.settings.desktop", "bd-settings"),

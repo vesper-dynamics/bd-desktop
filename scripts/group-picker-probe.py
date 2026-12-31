@@ -71,8 +71,8 @@ try:
     baseline=state["mapped_layers"]
     def mapped(count=1): return snapshot()["mapped_layers"]==baseline+count
     def compact():
-        # Popover uses the actual dock trigger and bottom work area margin.
-        return state["output_height"]-48
+        # Popovers sit 4px above the floating dock.
+        return bottom["y"]-4
     def reveal_dock():
         motion(dock_x,state["output_height"]-1)
         motion(dock_x,dock_y)

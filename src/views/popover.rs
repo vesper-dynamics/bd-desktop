@@ -6,7 +6,6 @@ use gpui::{
     WindowBounds, WindowKind, div, layer_shell::Anchor, prelude::*, px, size,
 };
 
-const PANEL_HEIGHT: f32 = 44.;
 const GAP: f32 = 4.;
 const INSET: f32 = 8.;
 
@@ -14,6 +13,8 @@ const INSET: f32 = 8.;
 pub(super) struct Origin {
     pub bottom: bool,
     reserve: bool,
+    /// How far the panel reaches in from its edge, including any floating gap.
+    depth: f32,
     width: f32,
     height: f32,
     x: f32,
@@ -21,11 +22,12 @@ pub(super) struct Origin {
 
 impl Origin {
     /// The same output-centered palette anchor for keyboard and dock invocation.
-    pub fn centered(bottom: bool, reserve: bool, width: i32, height: i32) -> Self {
+    pub fn centered(bottom: bool, reserve: bool, depth: f32, width: i32, height: i32) -> Self {
         let width = width.max(1) as f32;
         Self {
             bottom,
             reserve,
+            depth,
             width,
             height: height.max(1) as f32,
             x: width / 2.,
@@ -40,6 +42,7 @@ impl Origin {
     pub fn from_position(
         bottom: bool,
         reserve: bool,
+        depth: f32,
         output: Option<(i32, i32)>,
         position: gpui::Point<gpui::Pixels>,
         window: &Window,
@@ -64,6 +67,7 @@ impl Origin {
         Self {
             bottom,
             reserve,
+            depth,
             width,
             height,
             x: (panel_offset + f32::from(position.x)).clamp(0., width),
@@ -72,12 +76,12 @@ impl Origin {
 
     fn geometry(self, desired_w: f32, desired_h: f32) -> (f32, f32, f32, f32) {
         let width = desired_w.min((self.width - 2. * INSET).max(1.));
-        let height = desired_h.min((self.height - PANEL_HEIGHT - 2. * GAP).max(1.));
+        let height = desired_h.min((self.height - self.depth - 2. * GAP).max(1.));
         let max_left = (self.width - width - INSET).max(0.);
         let min_left = INSET.min(max_left);
         let left = (self.x - width / 2.).clamp(min_left, max_left);
         // Zero exclusive-zone surfaces already respect the reserved work area.
-        let margin = GAP + if self.reserve { 0. } else { PANEL_HEIGHT };
+        let margin = GAP + if self.reserve { 0. } else { self.depth };
         (width, height, left, margin)
     }
 
@@ -161,6 +165,7 @@ mod tests {
         let mut origin = Origin {
             bottom: false,
             reserve: true,
+            depth: 44.,
             width: 1280.,
             height: 800.,
             x: 60.,
@@ -177,6 +182,13 @@ mod tests {
         assert_eq!(layer.anchor, Anchor::LEFT | Anchor::BOTTOM);
         assert_eq!(layer.margin, Some((px(0.), px(0.), px(48.), px(732.))));
         assert_eq!(layer.exclusive_zone, Some(px(0.)));
+        origin.depth = 54.;
+        assert_eq!(
+            origin.geometry(540., 460.).3,
+            58.,
+            "clear of a floating dock"
+        );
+        origin.depth = 44.;
         origin.width = 400.;
         origin.height = 300.;
         assert_eq!(origin.geometry(540., 460.), (384., 248., 8., 48.));

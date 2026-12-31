@@ -444,7 +444,7 @@ impl gpui::Render for LayoutView {
                     .items_center()
                     .child(
                         div()
-                            .w(px(92.))
+                            .w(px(108.))
                             .text_color(color(Role::Muted))
                             .child("Placement"),
                     )
@@ -476,7 +476,7 @@ impl gpui::Render for LayoutView {
                     .items_center()
                     .child(
                         div()
-                            .w(px(92.))
+                            .w(px(108.))
                             .text_color(color(Role::Muted))
                             .child("Style"),
                     )
@@ -508,7 +508,7 @@ impl gpui::Render for LayoutView {
                     .items_center()
                     .child(
                         div()
-                            .w(px(92.))
+                            .w(px(108.))
                             .text_color(color(Role::Muted))
                             .child("Behavior"),
                     )
@@ -604,7 +604,7 @@ impl gpui::Render for LayoutView {
                     .items_center()
                     .child(
                         div()
-                            .w(px(92.))
+                            .w(px(108.))
                             .text_color(color(Role::Muted))
                             .child("Workspaces"),
                     )
@@ -631,7 +631,7 @@ impl gpui::Render for LayoutView {
                     .items_center()
                     .child(
                         div()
-                            .w(px(92.))
+                            .w(px(108.))
                             .text_color(color(Role::Muted))
                             .child("Clock"),
                     )

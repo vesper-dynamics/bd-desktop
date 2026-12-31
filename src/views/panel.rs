@@ -153,13 +153,15 @@ impl Panel {
             .map(|control| control.snapshot())
             .filter(|s| s.ok)
             .map(|s| (s.output_width, s.output_height));
+        let bottom = if self.layout.presentation == Presentation::Split {
+            !self.is_top(window)
+        } else {
+            self.layout.edge.bottom()
+        };
         Origin::from_position(
-            if self.layout.presentation == Presentation::Split {
-                !self.is_top(window)
-            } else {
-                self.layout.edge.bottom()
-            },
+            bottom,
             self.effective_reserve(),
+            panel_depth(&self.layout, bottom),
             output,
             position,
             window,
@@ -1547,15 +1549,22 @@ fn island_group(applet: Applet) -> u8 {
     }
 }
 
-fn panel_exclusive_zone(layout: &Layout, reserve: bool) -> f32 {
-    if !reserve {
-        return 0.;
-    }
-    if layout.presentation.is_floating() {
+/// How far a visible panel reaches in from its edge, including a floating gap.
+fn panel_depth(layout: &Layout, bottom: bool) -> f32 {
+    if layout.presentation == Presentation::Split && !bottom {
+        split::TOP_GAP + split::TOP_HEIGHT
+    } else if layout.presentation.is_floating() {
         54.
     } else {
         44.
     }
+}
+
+fn panel_exclusive_zone(layout: &Layout, reserve: bool) -> f32 {
+    if !reserve {
+        return 0.;
+    }
+    panel_depth(layout, true)
 }
 
 fn panel_options(
@@ -1877,10 +1886,12 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                                 .map(|control| control.snapshot())
                                 .filter(|s| s.ok && s.output_width > 0 && s.output_height > 0)
                             {
+                                let bottom = panel.layout.presentation == Presentation::Split
+                                    || panel.layout.edge.bottom();
                                 let origin = Origin::centered(
-                                    panel.layout.presentation == Presentation::Split
-                                        || panel.layout.edge.bottom(),
+                                    bottom,
                                     panel.effective_reserve(),
+                                    panel_depth(&panel.layout, bottom),
                                     s.output_width,
                                     s.output_height,
                                 );
