@@ -1,3 +1,15 @@
 # Working on bd-desktop
 
-Read HANDOFF.md and docs/architecture.md; check branch/status. Keep catalog parsing and launcher state pure, and actual process effects tied to explicit user actions. No system settings, autostart or login-session installation during development. Use synthetic data and private headless tests; do not interact with the user's current desktop. Keep modules narrow. Run ./scripts/check; use Agent and Requested-by trailers and publish only when authorized.
+The shell: panels, dock, launcher, quick settings, notifications and wallpaper.
+
+Follow the [shared rules](../baby-dragon/AGENTS.md). [HANDOFF.md](HANDOFF.md) says what is true now.
+
+**Start in** [src/views/panel.rs](src/views/panel.rs); [ownership](docs/architecture.md).
+
+**Rules here**
+
+- Keep catalog parsing and launcher state pure. Process effects follow explicit user actions.
+- Do not change system settings, autostart or login sessions.
+- Animate content and geometry together; never swap a full-size control into a slot before space exists.
+
+**Focused check** `./scripts/daily-driver-smoke --split`
