@@ -70,9 +70,9 @@ try:
     # clear controls are calibrated against the actual standard window geometry.
     g=window["committed_geometry"]
     def local(x,y):click(g["x"]+x,g["y"]+y)
-    local(g['width']-129,21)
+    local(24,21)
     shot('activity-menu')
-    local(g['width']-230,64)
+    local(136,64)
     wait(lambda:read()["paused"],"explicit pause")
     request({"kind":"workspace","index":1})
     time.sleep(1)
@@ -81,9 +81,9 @@ try:
     request({"kind":"workspace","index":0})
     time.sleep(1)
     assert read()==paused,"paused history changed"
-    local(g['width']-129,21)
+    local(24,21)
     time.sleep(.2)
-    local(g['width']-230,98)
+    local(136,98)
     shot("clear-review")
     assert read()==paused,"clear review mutated history"
     # confirm dialog row near top of content (actual screenshot verifies).

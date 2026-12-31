@@ -187,6 +187,14 @@ impl BookView {
         let client = matches!(w.window_decorations(), gpui::Decorations::Client { .. });
         titlebar_shell()
             .child(
+                icon_button("activity-menu", Icon::Menu, "More actions", self.menu_open).on_click(
+                    cx.listener(|v, _, _, cx| {
+                        v.menu_open = !v.menu_open;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
                 row()
                     .gap_2()
                     .h_full()
@@ -214,29 +222,16 @@ impl BookView {
                     .child(self.search.clone()),
             )
             .child(drag_spacer(client))
-            .child(
-                icon_button("activity-menu", Icon::Menu, "More actions", self.menu_open).on_click(
-                    cx.listener(|v, _, _, cx| {
-                        v.menu_open = !v.menu_open;
-                        cx.notify();
-                    }),
-                ),
-            )
             .child(bd_gui::header_window_buttons(w, |_, w, _| {
                 w.remove_window()
             }))
     }
 
-    fn menu(
-        &self,
-        w: &Window,
-        can_write: ActionAvailability,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn menu(&self, can_write: ActionAvailability, cx: &mut Context<Self>) -> impl IntoElement {
         bd_gui::card()
             .id("activity-actions")
             .absolute()
-            .right(bd_gui::header_menu_right(w))
+            .left(bd_gui::header_menu_left(0))
             .top(px(bd_gui::HEADER_HEIGHT + 1.))
             .w(px(250.))
             .occlude()
@@ -471,7 +466,7 @@ impl gpui::Render for BookView {
                             }),
                         ),
                 ))
-                .child(gpui::deferred(self.menu(w, can_write, cx)).with_priority(1))
+                .child(gpui::deferred(self.menu(can_write, cx)).with_priority(1))
             })
             .child(body)
             .children(bd_gui::resize_grips(w))
