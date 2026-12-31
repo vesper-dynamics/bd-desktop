@@ -228,34 +228,34 @@ if split:
     mute_file = root / "home/fixture-muted"
     def volume():
         return float(volume_file.read_text())
-    click(1050, 131)
+    click(1035, 238)
     wait(lambda: .25 < volume() < .65, "direct slider click")
     before_wheel = volume()
-    key("scroll", 1050 + offset[0], 131 + offset[1], -15)
+    key("scroll", 1035 + offset[0], 238 + offset[1], -15)
     wait(lambda: volume() > before_wheel, "wheel up raises volume")
     before_wheel = volume()
-    key("scroll", 1050 + offset[0], 131 + offset[1], 15)
+    key("scroll", 1035 + offset[0], 238 + offset[1], 15)
     wait(lambda: volume() < before_wheel, "wheel down lowers volume")
-    key("drag", 980 + offset[0], 131 + offset[1], 1180 + offset[0], 131 + offset[1])
+    key("drag", 930 + offset[0], 238 + offset[1], 1175 + offset[0], 238 + offset[1])
     wait(lambda: volume() > .80, "drag reaches final volume")
     assert len(set((root / "home/fixture-volume-log").read_text().splitlines())) > 4, "drag must apply intermediate values"
-    click(950, 131)
+    click(890, 238)
     wait(lambda: mute_file.read_text() == "1", "speaker icon mutes")
-    click(950, 131)
+    click(890, 238)
     wait(lambda: mute_file.read_text() == "0", "speaker icon unmutes")
     shot("split-volume-control")
     print("PASS direct click, wheel, drag and speaker-icon mute through private audio backend", flush=True)
     # A click *inside* Quick Settings must not dismiss it.
-    click(930, 165)
+    click(1110, 135)
     assert snapshot()["mapped_layers"] == base + 1, "quick setting dismissed inside its bounds"
     click(640, 400)
     wait(lambda: snapshot()["mapped_layers"] == base, "quick settings dismissed by outside click")
     print("PASS app drawer and quick settings have independent anchors", flush=True)
-    # Distinct Wi-Fi and session surfaces, and exactly one open at a time.
+    # Separate top icons lead to the SAME unified Quick Settings surface.
     click(1135, 26)
     wait(lambda: snapshot()["mapped_layers"] == base + 1, "Wi-Fi popup")
     shot("split-wifi")
-    click(1120, 192)
+    click(930, 135)
     opened_wifi = wait(lambda: snapshot()["windows"], "Wi-Fi settings mapped")
     assert len(opened_wifi) == 1, opened_wifi
     shot("split-connectivity-settings")
@@ -265,8 +265,17 @@ if split:
     click(1135, 26)
     wait(lambda: snapshot()["mapped_layers"] == base + 1, "Wi-Fi popup reopened")
     click(1243, 26)
-    wait(lambda: snapshot()["mapped_layers"] == base + 1, "session popup replaced Wi-Fi")
+    wait(lambda: snapshot()["mapped_layers"] == base + 1, "same panel opened from session icon")
+    # The sound slider is still present and operational from both other icons.
+    before = volume()
+    click(1035, 238)
+    wait(lambda: volume() != before, "unified panel retains sound controls from power icon")
     shot("split-session")
+    click(1243, 26)
+    wait(lambda: snapshot()["mapped_layers"] == base, "same trigger toggles unified panel closed")
+    click(1135, 26)
+    wait(lambda: snapshot()["mapped_layers"] == base + 1, "unified panel opens from Wi-Fi")
+    print("PASS Wi-Fi, sound and power open the same unified panel", flush=True)
     click(640, 400)
     wait(lambda: snapshot()["mapped_layers"] == base, "session popup dismissed")
     # Real Settings lifecycle: repeated entry points reuse one process/window.

@@ -365,10 +365,10 @@ impl Panel {
             }));
         let mut system = row().gap_1().items_center();
         if let Some(service) = self.services.clone() {
-            use super::super::status::StatusSection;
+            use super::super::status::StatusTrigger;
             let snapshot = service.snapshot();
             let controls = [
-                ("split-wifi", Icon::Network, "Wi-Fi", StatusSection::Network),
+                ("split-wifi", Icon::Network, "Wi-Fi", StatusTrigger::Network),
                 (
                     "split-sound",
                     if snapshot.audio.is_some_and(|a| a.muted) {
@@ -377,23 +377,23 @@ impl Panel {
                         Icon::Speaker
                     },
                     "Sound",
-                    StatusSection::Sound,
+                    StatusTrigger::Sound,
                 ),
                 (
                     "split-power",
                     Icon::Power,
                     "Session",
-                    StatusSection::Session,
+                    StatusTrigger::Session,
                 ),
             ];
             for (id, icon, hint, section) in controls {
                 let service = service.clone();
                 system = system.child(
-                    icon_button(id, icon, hint, self.status_surface.is_section_open(section))
+                    icon_button(id, icon, hint, self.status_surface.is_trigger_open(section))
                         .on_click(cx.listener(move |p, e, w, cx| {
                             let origin = p.menu_origin(e, w, cx);
                             p.close_other_popovers(Some(PopoverSlot::Status), cx);
-                            p.status_surface.open_section(
+                            p.status_surface.open_for(
                                 section,
                                 &service,
                                 p.notifications.clone(),
@@ -403,7 +403,7 @@ impl Panel {
                             );
                         })),
                 );
-                if section == StatusSection::Sound {
+                if section == StatusTrigger::Sound {
                     system = system.child(
                         icon_button("split-settings", Icon::Settings, "Settings", false)
                             .on_click(cx.listener(|p, _, _, cx| p.open_settings(cx))),

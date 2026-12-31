@@ -209,17 +209,17 @@ to verify click, wheel directions, multiple intermediate drag values,
 final value and icon mute/unmute. No host audio changed. Physical interaction
 with the updated staged shell still needs a hardware retest.
 
-## 2026-12-31 · Separate system controls
-Split's top-right island now has individual Wi-Fi, Sound, Settings and
-Session controls. Popovers share one lifecycle, so changing controls
-replaces the previous surface. Sound opens its direct slider; Wi-Fi reports
-NetworkManager's actual radio and network state and routes to Connectivity
-in Settings (an existing Settings window is reused). The Session menu only
-offers real native actions: Logout directly requests normal app closure,
-with cancellation while waiting; restart and shutdown retain confirmation.
-No active power controls in a nested session. Strict tests and private
-Split smoke confirmed independent popup selection, audio input, Settings
-single-window behavior and prior window/shell regression coverage.
+## 2026-12-31 · Unified quick settings, separate top icons
+Split's top-right island has individual Wi-Fi, Sound, Settings and Session
+icons. The user clarified that Wi-Fi, Sound and Session open the same unified
+Quick Settings popup, not separate popovers. The gear launches full Settings.
+The unified panel keeps its live direct audio slider and speaker mute,
+NetworkManager status with a Connectivity Settings route, DND, and real
+native session actions. Logout directly requests normal app closure and can
+be cancelled while waiting; restart/shutdown retain confirmation. Clicking
+another top status icon retargets the same popup without stacking; the same
+trigger toggles it closed. Individual icon context actions are later work.
+Private Split test exercises all three icons and real audio interaction.
 
 ## 2026-12-31 · Default Dragon appearance
 The exact user-approved 3840×2160 PNG is embedded once through bd-theme's

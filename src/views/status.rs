@@ -19,28 +19,13 @@ use gpui::{
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum StatusSection {
+pub(super) enum StatusTrigger {
     Combined,
     Sound,
     Network,
     Session,
 }
-impl StatusSection {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Combined => "Quick settings",
-            Self::Sound => "Sound",
-            Self::Network => "Wi-Fi",
-            Self::Session => "Session",
-        }
-    }
-    fn includes(self, section: Self) -> bool {
-        self == Self::Combined || self == section
-    }
-}
-
 pub(super) struct StatusView {
-    section: StatusSection,
     panel: Option<WeakEntity<super::panel::Panel>>,
     service: Handle,
     notifications: Option<NoticeHandle>,
@@ -55,7 +40,6 @@ pub(super) struct StatusView {
 impl StatusView {
     pub(super) fn fixture() -> Self {
         Self {
-            section: StatusSection::Combined,
             panel: None,
             service: Handle::fixture(),
             notifications: None,
@@ -189,112 +173,89 @@ impl gpui::Render for StatusView {
                 row()
                     .justify_between()
                     .items_center()
-                    .child(section_label(self.section.title()))
+                    .child(section_label("Quick settings"))
                     .child(
                         bd_gui::icon_button("close-status", Icon::Close, "Close", false)
                             .on_click(|_, w, _| w.remove_window()),
                     ),
             );
-        if self.section == StatusSection::Combined {
-            // Cohesive status cards for network and power (read-only observations).
-            root = root.child(
-                row()
-                    .gap_2()
-                    .items_stretch()
-                    .child(
-                        card()
-                            .flex_1()
-                            .p_2()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                row()
-                                    .gap_1()
-                                    .items_center()
-                                    .child(icon_view(Icon::Network, 15., Role::Accent))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .child("Network"),
-                                    ),
-                            )
-                            .child(div().text_size(px(12.)).child(network_text)),
-                    )
-                    .child(
-                        card()
-                            .flex_1()
-                            .p_2()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                row()
-                                    .gap_1()
-                                    .items_center()
-                                    .child(icon_view(Icon::Battery, 15., Role::Accent))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .child("Power"),
-                                    ),
-                            )
-                            .child(div().text_size(px(12.)).child(power_text))
-                            .when_some(s.battery, |d, pct| {
-                                d.child(progress_bar(f32::from(pct) / 100., Role::Accent))
-                            }),
-                    ),
-            );
-        }
-        if self.section == StatusSection::Network {
-            root = root.child(
-                card()
-                    .p_2()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        row()
-                            .gap_2()
-                            .items_center()
-                            .child(icon_view(Icon::Network, 18., Role::Accent))
-                            .child(match s.wifi_enabled {
-                                Some(true) => "Wi-Fi on",
-                                Some(false) => "Wi-Fi off",
-                                None => "Wi-Fi status unavailable",
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(Role::Muted))
-                            .child(network_text),
-                    )
-                    .child(action_button(
-                        "network-open-settings",
-                        "Wi-Fi settings",
-                        ButtonVariant::Secondary,
-                        if self.panel.is_some() {
-                            ActionAvailability::Ready
-                        } else {
-                            ActionAvailability::Disabled
-                        },
-                        cx.listener(|v, _, w, cx| {
-                            if let Some(panel) = v.panel.clone() {
-                                w.remove_window();
-                                let _ = panel.update(cx, |p, cx| p.open_connectivity_settings(cx));
-                            }
+        // Keep connectivity, sound and session actions together.
+        root = root.child(
+            row()
+                .gap_2()
+                .items_stretch()
+                .child(
+                    card()
+                        .flex_1()
+                        .p_2()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            row()
+                                .gap_1()
+                                .items_center()
+                                .child(icon_view(Icon::Network, 15., Role::Accent))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child("Network"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .child(if s.wifi_enabled == Some(false) {
+                                    "Wi-Fi off"
+                                } else {
+                                    network_text
+                                }),
+                        )
+                        .id("network-open-settings")
+                        .when(self.panel.is_some(), |d| {
+                            d.role(gpui::Role::Button)
+                                .aria_label("Wi-Fi settings")
+                                .tab_index(0)
+                                .focus_visible(|d| d.border_2().border_color(color(Role::Accent)))
+                                .cursor_pointer()
+                                .hover(|d| d.bg(color(Role::Hover)))
+                                .on_click(cx.listener(|v, _, w, cx| {
+                                    if let Some(panel) = v.panel.clone() {
+                                        w.remove_window();
+                                        let _ = panel
+                                            .update(cx, |p, cx| p.open_connectivity_settings(cx));
+                                    }
+                                }))
                         }),
-                    )),
-            );
-        }
-
+                )
+                .child(
+                    card()
+                        .flex_1()
+                        .p_2()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            row()
+                                .gap_1()
+                                .items_center()
+                                .child(icon_view(Icon::Battery, 15., Role::Accent))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child("Power"),
+                                ),
+                        )
+                        .child(div().text_size(px(12.)).child(power_text))
+                        .when_some(s.battery, |d, pct| {
+                            d.child(progress_bar(f32::from(pct) / 100., Role::Accent))
+                        }),
+                ),
+        );
         // Real-functionality session quick toggles (only shown when the service is active).
-        if self.section == StatusSection::Combined
-            && let Some(notifications) = self.notifications.clone()
-        {
+        if let Some(notifications) = self.notifications.clone() {
             let dnd = notifications.snapshot().dnd;
             root = root.child(row().gap_2().child(action_button(
                 "quick-dnd",
@@ -457,15 +418,11 @@ impl gpui::Render for StatusView {
                 .child("Sound status unavailable");
         }
 
-        if self.section.includes(StatusSection::Sound) {
-            root = root.child(sound_card);
-        }
-        if self.section.includes(StatusSection::Session)
-            && let Some(control) = self.control.as_ref().filter(|c| {
-                let s = c.snapshot();
-                s.ok && s.native_session
-            })
-        {
+        root = root.child(sound_card);
+        if let Some(control) = self.control.as_ref().filter(|c| {
+            let s = c.snapshot();
+            s.ok && s.native_session
+        }) {
             let state = control.snapshot();
             let mut power = card().p_2().flex().flex_col().gap_1().child(
                 row()
@@ -586,17 +543,8 @@ impl gpui::Render for StatusView {
                 );
             }
             root = root.child(power);
-        } else if self.section == StatusSection::Session {
-            root = root.child(
-                card()
-                    .p_2()
-                    .child("Session controls are available in a native session."),
-            );
         }
-        let content = root.when(
-            self.section.includes(StatusSection::Sound) && !s.notice.is_empty(),
-            |d| d.child(s.notice),
-        );
+        let content = root.when(!s.notice.is_empty(), |d| d.child(s.notice));
         super::popover::reveal(content, self.panel_origin, true)
     }
 }
@@ -604,10 +552,10 @@ impl gpui::Render for StatusView {
 pub(super) struct StatusSurface {
     handle: Option<WindowHandle<StatusView>>,
     opening: bool,
-    active: Option<StatusSection>,
+    active: Option<StatusTrigger>,
 }
 impl StatusSurface {
-    pub(super) fn is_section_open(&self, section: StatusSection) -> bool {
+    pub(super) fn is_trigger_open(&self, section: StatusTrigger) -> bool {
         self.active == Some(section)
     }
     pub(super) fn is_open(&self) -> bool {
@@ -636,8 +584,8 @@ impl StatusSurface {
         origin: Origin,
         cx: &mut Context<super::panel::Panel>,
     ) {
-        self.open_section(
-            StatusSection::Combined,
+        self.open_for(
+            StatusTrigger::Combined,
             service,
             notifications,
             control,
@@ -645,9 +593,9 @@ impl StatusSurface {
             cx,
         );
     }
-    pub(super) fn open_section(
+    pub(super) fn open_for(
         &mut self,
-        section: StatusSection,
+        section: StatusTrigger,
         service: &Handle,
         notifications: Option<NoticeHandle>,
         control: Option<crate::shell_control::ShellControl>,
@@ -658,37 +606,35 @@ impl StatusSurface {
             return;
         }
         let was = self.active.take();
-        if let Some(h) = self.handle.take()
-            && h.update(cx, |_, w, _| w.remove_window()).is_ok()
-            && was == Some(section)
-        {
-            return;
+        if let Some(h) = self.handle.take() {
+            if was == Some(section) {
+                if h.update(cx, |_, w, _| w.remove_window()).is_ok() {
+                    cx.notify();
+                    return;
+                }
+            } else if h.update(cx, |_, _, cx| cx.notify()).is_ok() {
+                self.handle = Some(h);
+                self.active = Some(section);
+                cx.notify();
+                return;
+            }
         }
-        let (width, height) = match section {
-            StatusSection::Combined => (
-                420.,
-                if notifications.is_some() { 260. } else { 220. }
-                    + if control
-                        .as_ref()
-                        .is_some_and(|c| c.snapshot().native_session)
-                    {
-                        130.
-                    } else {
-                        0.
-                    },
-            ),
-            StatusSection::Sound => (360., 124.),
-            StatusSection::Network => (300., 178.),
-            StatusSection::Session => (340., 208.),
-        };
-        let options = origin.options("org.babydragon.status", width, height);
+        let height = if notifications.is_some() { 260. } else { 220. }
+            + if control
+                .as_ref()
+                .is_some_and(|c| c.snapshot().native_session)
+            {
+                130.
+            } else {
+                0.
+            };
+        let options = origin.options("org.babydragon.status", 420., height);
         let panel = cx.entity().downgrade();
         self.active = Some(section);
         let service = service.clone();
         self.opening = true;
         let opening = cx.open_window(options, move |_, cx| {
             cx.new(|_| StatusView {
-                section,
                 panel: Some(panel),
                 service,
                 notifications,
