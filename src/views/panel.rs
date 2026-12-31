@@ -415,7 +415,31 @@ impl Panel {
         )
     }
 
-    pub(super) fn open_app_review(&mut self, id: &str, origin: Origin, cx: &mut Context<Self>) {
+    /// Open a pinned app. Only a failure shows the review, with its reason.
+    fn launch_pinned(&mut self, id: &str, origin: Origin, cx: &mut Context<Self>) {
+        self.close_other_popovers(None, cx);
+        let Some(spec) = self
+            .catalog
+            .applications
+            .iter()
+            .find(|a| a.id == id)
+            .and_then(|a| a.launch.as_ref().ok())
+            .cloned()
+        else {
+            return;
+        };
+        if let Err(error) = self.launch_app(id, &spec) {
+            self.open_app_review(id, origin, format!("Could not launch: {error}"), cx);
+        }
+    }
+
+    pub(super) fn open_app_review(
+        &mut self,
+        id: &str,
+        origin: Origin,
+        status: String,
+        cx: &mut Context<Self>,
+    ) {
         self.close_other_popovers(Some(PopoverSlot::Launcher), cx);
         if self.opening {
             return;
@@ -437,7 +461,7 @@ impl Panel {
         let panel = cx.entity().downgrade();
         let opening = cx.open_window(options, move |w, cx| {
             cx.new(|cx| {
-                LauncherView::new_pinned(app, w, cx)
+                LauncherView::new_pinned(app, status, w, cx)
                     .with_panel_origin(origin.bottom)
                     .with_panel(panel)
             })
@@ -452,7 +476,7 @@ impl Panel {
                         let _ = handle.update(cx, |_, w, _| w.remove_window());
                     }
                     Ok(handle) => panel.launcher = Some(handle),
-                    Err(e) => eprintln!("Pin review unavailable: {e}"),
+                    Err(e) => eprintln!("Launch review unavailable: {e}"),
                 }
                 cx.notify();
             });
@@ -777,7 +801,7 @@ impl Panel {
         let can_later = index + 1 < total_in_group;
         let can_pin = self.layout.pins.len() < MAX_PINS;
         let aria = if count == 0 {
-            format!("Review launch {}", entry.label)
+            format!("Open {}", entry.label)
         } else if count == 1 {
             format!("{} ({})", entry.label, entry.windows[0].status_label())
         } else {
@@ -966,16 +990,18 @@ impl Panel {
                             );
                         }),
                     )
-                    .on_click(cx.listener(move |panel, e, w, cx| {
+                    .on_click(cx.listener(move |panel, e: &gpui::ClickEvent, w, cx| {
                         use crate::shell_control::Action;
                         if settings {
                             panel.open_settings(cx);
                             return;
                         }
                         match &intent {
-                            ClickIntent::ReviewLaunch(desktop_id) => {
+                            // A double-click must not open the app twice.
+                            ClickIntent::Launch(_) if e.click_count() > 1 => {}
+                            ClickIntent::Launch(desktop_id) => {
                                 let origin = panel.menu_origin(e, w, cx);
-                                panel.open_app_review(desktop_id, origin, cx);
+                                panel.launch_pinned(desktop_id, origin, cx);
                             }
                             ClickIntent::Minimize(id) => {
                                 panel.close_other_popovers(None, cx);
@@ -1459,6 +1485,7 @@ impl gpui::Render for Panel {
             }
             return keyboard_group(row())
                 .id("panel-root")
+                .on_mouse_exit(clear_hover_on_exit)
                 .size_full()
                 .items_center()
                 .text_color(color(Role::Body))
@@ -1488,6 +1515,7 @@ impl gpui::Render for Panel {
         let dock = self.layout.presentation == Presentation::Dock;
         keyboard_group(row())
             .id("panel-root")
+            .on_mouse_exit(clear_hover_on_exit)
             .size_full()
             .px_3()
             .when(dock, |d| {
@@ -1534,6 +1562,19 @@ impl gpui::Render for PinHint {
             .child(self.0.clone())
     }
 }
+/// GPUI tooltips follow pointer motion only, so one shown as the pointer leaves
+/// a layer surface would stay over its neighbours. End with motion outside.
+fn clear_hover_on_exit(event: &gpui::MouseExitEvent, window: &mut Window, cx: &mut App) {
+    let event = gpui::MouseMoveEvent {
+        position: gpui::point(px(-1.), px(-1.)),
+        pressed_button: event.pressed_button,
+        modifiers: event.modifiers,
+    };
+    window.defer(cx, move |window, cx| {
+        window.dispatch_event(gpui::PlatformInput::MouseMove(event), cx);
+    });
+}
+
 fn island_group(applet: Applet) -> u8 {
     match applet {
         Applet::Applications => 0,

@@ -123,6 +123,7 @@ impl LauncherView {
     }
     pub(super) fn new_pinned(
         app: crate::catalog::Application,
+        status: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -137,6 +138,7 @@ impl LauncherView {
             cx,
         );
         view.state.preview(0);
+        view.status = status;
         view
     }
     fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

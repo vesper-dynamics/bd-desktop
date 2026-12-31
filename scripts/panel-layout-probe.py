@@ -152,13 +152,19 @@ time.sleep(2)
 shot("pin-icon-blue")
 assert color_count("pin-icon-blue",(20,240,255))>60
 print("PASS selected icon theme refreshed the actual pin")
-click(rect["x"]+32,dock_y)
-wait(lambda:snapshot()["mapped_layers"]==2,"pinned app review opened")
-shot("pin-review")
-assert not snapshot()["windows"],"pin opened without explicit launch"
-left,top,right,bottom=changed("pin-review","pin-icon-blue")
-click(left+446,top+384) # Launch selected
-wait(lambda:len(snapshot()["windows"])==1,"Launch selected opened the pinned app")
+# One click opens a pin, and an impatient double-click does not open it twice.
+x,y=rect["x"]+32+offset[0],dock_y+offset[1]
+for _ in range(2):
+    subprocess.run([os.environ["INPUT"],"click",str(x),str(y)],env=host,check=True,timeout=3)
+wait(lambda:len(snapshot()["windows"])==1,"pinned app opened directly")
+time.sleep(1)
+assert len(snapshot()["windows"])==1 and snapshot()["mapped_layers"]==1,"pin opened twice or asked first"
 shot("pinned-app-launched")
+# An app that cannot start says why instead of failing silently.
+(root/"bin/other").unlink()
+click(rect["x"]+100,dock_y)
+wait(lambda:snapshot()["mapped_layers"]==2,"failed launch shows its reason")
+shot("pinned-app-failed")
+assert len(snapshot()["windows"])==1
 assert json.loads(layout.read_text())==saved
 print("PASS actual Settings draft edits, workspace count, pin add/reorder, explicit Save, live dock replacement and pinned launch")

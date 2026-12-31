@@ -82,8 +82,8 @@ pub(crate) struct TaskEntry {
 /// Deterministic intent produced by primary-clicking a [`TaskEntry`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ClickIntent {
-    /// No running windows; open the explicit launch review for this desktop ID.
-    ReviewLaunch(String),
+    /// No running windows; open this desktop ID.
+    Launch(String),
     /// Single active window; minimize it.
     Minimize(String),
     /// Single inactive or minimized window; restore and focus it.
@@ -117,7 +117,7 @@ impl TaskEntry {
                 if self.launchable
                     && let Some(id) = &self.desktop_id
                 {
-                    ClickIntent::ReviewLaunch(id.clone())
+                    ClickIntent::Launch(id.clone())
                 } else {
                     ClickIntent::None
                 }
@@ -404,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn single_active_window_minimizes_and_unrunning_pin_reviews_launch() {
+    fn single_active_window_minimizes_and_unrunning_pin_launches() {
         let catalog = Catalog {
             applications: vec![app("org.babydragon.files.desktop", "Files", "bd-files")],
             skipped: 0,
@@ -413,7 +413,7 @@ mod tests {
         let idle = build_entries(&pins, &catalog, &[], None, &[]);
         assert_eq!(
             idle[0].primary_click(true),
-            ClickIntent::ReviewLaunch("org.babydragon.files.desktop".into())
+            ClickIntent::Launch("org.babydragon.files.desktop".into())
         );
 
         let control = ControlSnapshot {

@@ -170,8 +170,8 @@ and auto-hide is off.
 The **Pinned apps** tab searches installed, launchable Desktop Entry rows.
 Add up to eight distinct entries, reorder or remove them, and place the Pins
 applet anywhere. A pin uses the selected icon theme if an icon is available;
-a dock otherwise shows a short name. Clicking a pin opens the same exact
-argv launch review as the launcher, and a separate Launch action is required.
+a dock otherwise shows a short name. Clicking a pin
+opens the app; if it cannot start, the launch review shows why.
 No pin stores an executable command or automatically launches on startup.
 
 **Save taskbar** is the explicit action that persists the draft. The running desktop observes the saved file and applies it live.

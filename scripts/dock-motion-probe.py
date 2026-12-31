@@ -84,11 +84,11 @@ assert width(slide["blue"]) >= width(rest["blue"])+4
 assert width(slide["green"]) > width(rest["green"])
 assert width(slide["yellow"]) > width(rest["yellow"])
 assert width(slide["red"]) == width(rest["red"])
-# Click at the original position, even when icons have grown.
-click(bx,by)
-wait(lambda:snapshot()["mapped_layers"]==3,"unchanged dock click target opened pin review")
-assert not snapshot()["windows"]
 move(720,450)
 shot("dock-leave")
 assert bounds("dock-leave")==rest
+# Click at the original position, even when icons have grown.
+move(bx,by)
+click(bx,by)
+wait(lambda:len(snapshot()["windows"])==1,"unchanged dock click target opened the pinned app")
 print("PASS real magnification ripple, stable icon centers, unchanged click and leave",flush=True)

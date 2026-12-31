@@ -32,12 +32,15 @@ Name=Pinned synthetic
 Icon=fixture-app
 Exec=foot -T "Pinned synthetic" /usr/bin/sleep 40
 ENTRY
-cat >"$tmp/data/applications/org.fixture.Other.desktop" <<'ENTRY'
+cat >"$tmp/data/applications/org.fixture.Other.desktop" <<ENTRY
 [Desktop Entry]
 Type=Application
 Name=Other fixture
-Exec=foot -T "Other fixture" /usr/bin/sleep 40
+Exec=$tmp/bin/other
 ENTRY
+mkdir "$tmp/bin"
+printf '#!/bin/sh\nexec foot -T "Other fixture" /usr/bin/sleep 40\n' >"$tmp/bin/other"
+chmod 755 "$tmp/bin/other"
 chmod 700 "$tmp/run"
 for theme in hicolor fixture-blue; do
     mkdir -p "$tmp/data/icons/$theme/32x32/apps"

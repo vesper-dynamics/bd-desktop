@@ -638,7 +638,7 @@ impl gpui::Render for TaskMenu {
                 ActionAvailability::Ready,
                 move |_, w, cx| {
                     let _ = panel.update(cx, |p, cx| {
-                        p.open_app_review(&desktop_id, origin, cx);
+                        p.open_app_review(&desktop_id, origin, String::new(), cx);
                     });
                     w.remove_window();
                 },
