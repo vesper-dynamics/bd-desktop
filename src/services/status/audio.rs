@@ -180,6 +180,79 @@ pub(super) fn apply_audio(
     }
 }
 
+/// Latest requested fields for one exact sink. Rapid slider events replace
+/// each other rather than filling a queue of stale absolute changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct AudioTarget {
+    pub sink: SinkIdentity,
+    pub volume: Option<u8>,
+    pub muted: Option<bool>,
+}
+impl AudioTarget {
+    pub fn merge(previous: Option<Self>, action: AudioAction) -> Option<Self> {
+        let expected = match action {
+            AudioAction::Volume { expected, .. } | AudioAction::Mute { expected, .. } => expected,
+        };
+        let sink = expected.sink?;
+        let mut target = previous.filter(|p| p.sink == sink).unwrap_or(Self {
+            sink,
+            volume: None,
+            muted: None,
+        });
+        match action {
+            AudioAction::Volume { value, .. } if value <= 100 => target.volume = Some(value),
+            AudioAction::Mute { value, .. } => target.muted = Some(value),
+            _ => return None,
+        }
+        Some(target)
+    }
+
+    pub fn preview(self, mut audio: Audio) -> Audio {
+        if audio.sink == Some(self.sink) {
+            if let Some(value) = self.volume {
+                audio.volume = u16::from(value);
+            }
+            if let Some(value) = self.muted {
+                audio.muted = value;
+            }
+        }
+        audio
+    }
+
+    pub fn apply(self, backend: &impl AudioBackend, permit: &dyn Fn() -> bool) -> bool {
+        let Some(current) = backend.read().filter(|a| a.sink == Some(self.sink)) else {
+            return false;
+        };
+        if !permit() {
+            return false;
+        }
+        // The slider is an absolute direct-manipulation control. Earlier
+        // writes from the same gesture must not invalidate later positions.
+        // The device identity is still checked every time.
+        if let Some(value) = self.volume
+            && current.volume != u16::from(value)
+            && !backend.set_volume(self.sink, value, permit)
+        {
+            return false;
+        }
+        if let Some(value) = self.muted
+            && current.muted != value
+            && !backend.set_mute(self.sink, value, permit)
+        {
+            return false;
+        }
+        true
+    }
+
+    pub fn confirmed(self, audio: Option<Audio>) -> bool {
+        audio.is_some_and(|a| {
+            a.sink == Some(self.sink)
+                && self.volume.is_none_or(|v| a.volume == u16::from(v))
+                && self.muted.is_none_or(|v| a.muted == v)
+        })
+    }
+}
+
 use crate::shell_control::MediaKey;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -245,6 +318,18 @@ pub(super) fn key_feedback(
 }
 
 #[cfg(test)]
+pub(super) fn parse_test_audio() -> Audio {
+    Audio {
+        volume: 50,
+        muted: false,
+        sink: Some(SinkIdentity {
+            id: 42,
+            serial: 101,
+        }),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::Cell;
@@ -278,6 +363,52 @@ mod tests {
             });
             true
         }
+    }
+    #[test]
+    fn direct_slider_allows_earlier_drag_writes_but_rejects_replaced_sink() {
+        let initial = parse_test_audio();
+        let fake = Fake {
+            current: Cell::new(initial),
+            writes: Cell::new(0),
+        };
+        let first = AudioTarget::merge(
+            None,
+            AudioAction::Volume {
+                expected: initial,
+                value: 20,
+            },
+        )
+        .unwrap();
+        assert!(first.apply(&fake, &|| true));
+        let latest = AudioTarget::merge(
+            Some(first),
+            AudioAction::Volume {
+                expected: initial,
+                value: 92,
+            },
+        )
+        .unwrap();
+        assert!(latest.apply(&fake, &|| true));
+        assert!(latest.confirmed(fake.read()));
+        let mute = AudioTarget::merge(
+            None,
+            AudioAction::Mute {
+                expected: initial,
+                value: true,
+            },
+        )
+        .unwrap();
+        assert!(mute.apply(&fake, &|| true));
+        assert_eq!(fake.current.get().volume, 92);
+        fake.current.set(Audio {
+            sink: Some(SinkIdentity {
+                id: 42,
+                serial: 102,
+            }),
+            ..initial
+        });
+        assert!(!latest.apply(&fake, &|| true));
+        assert_eq!(fake.writes.get(), 3);
     }
     #[test]
     fn read_only_and_stale_controls_have_no_effect() {

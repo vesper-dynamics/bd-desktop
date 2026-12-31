@@ -8,7 +8,7 @@ use std::{
 mod audio;
 use crate::shell_control::MediaKey;
 pub(crate) use audio::{Audio, AudioAction, Feedback};
-use audio::{AudioBackend, WirePlumber, apply_audio, key_feedback};
+use audio::{AudioBackend, AudioTarget, WirePlumber, key_feedback};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Snapshot {
@@ -82,8 +82,31 @@ pub(crate) struct AudioSample {
     pub feedback: Feedback,
 }
 enum Request {
-    Apply(AudioAction),
+    WakeAudio,
     SampleAudio(u64, MediaKey, Instant),
+}
+
+#[derive(Default)]
+struct PendingAudio {
+    generation: u64,
+    target: Option<AudioTarget>,
+}
+impl PendingAudio {
+    fn submit(&mut self, action: AudioAction) -> bool {
+        let Some(target) = AudioTarget::merge(self.target, action) else {
+            return false;
+        };
+        if self.target != Some(target) {
+            self.generation = self.generation.wrapping_add(1);
+            self.target = Some(target);
+        }
+        true
+    }
+    fn finish(&mut self, generation: u64) {
+        if self.generation == generation {
+            self.target = None;
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -92,6 +115,7 @@ pub(crate) struct Handle {
     send: mpsc::SyncSender<Request>,
     sampled: Arc<Mutex<Option<AudioSample>>>,
     audio_controls: bool,
+    pending: Arc<Mutex<PendingAudio>>,
 }
 impl Handle {
     pub(crate) fn fixture() -> Self {
@@ -111,6 +135,7 @@ impl Handle {
             send,
             sampled: Default::default(),
             audio_controls: false,
+            pending: Default::default(),
         }
     }
 
@@ -122,6 +147,8 @@ impl Handle {
         let (send, receive) = mpsc::sync_channel(4);
         let sampled = Arc::new(Mutex::new(None));
         let samples = sampled.clone();
+        let pending = Arc::new(Mutex::new(PendingAudio::default()));
+        let requests = pending.clone();
         std::thread::Builder::new()
             .name("bd-system-status".into())
             .spawn(move || {
@@ -131,29 +158,48 @@ impl Handle {
                 let backend = WirePlumber {
                     identify: audio_controls,
                 };
-                let mut notice = String::new();
+                let mut next_status = Instant::now();
                 loop {
-                    let mut snapshot = Snapshot {
-                        audio: backend.read(),
-                        notice: std::mem::take(&mut notice),
-                        ..Default::default()
+                    let work = {
+                        let p = requests.lock().unwrap();
+                        p.target.map(|target| (p.generation, target))
                     };
-                    if let Some(conn) = &system {
-                        read_system(conn, &mut snapshot);
-                    }
-                    *view.lock().unwrap() = snapshot;
-                    match receive.recv_timeout(Duration::from_secs(2)) {
-                        Ok(Request::Apply(action)) => {
-                            if !apply_audio(
-                                &backend,
-                                audio_controls,
-                                action,
-                                &|| crate::notifications::PrivateBus::environment().is_ok(),
-                            ) {
-                                notice =
-                                    "Audio change not confirmed: stale status or control unavailable".into();
-                            }
+                    if let Some((generation, target)) = work {
+                        let permit = || {
+                            audio_controls
+                                && crate::notifications::PrivateBus::environment().is_ok()
+                        };
+                        let applied = target.apply(&backend, &permit);
+                        let after = backend.read();
+                        let mut state = view.lock().unwrap();
+                        state.audio = after;
+                        let mut p = requests.lock().unwrap();
+                        if p.generation == generation {
+                            state.notice = if applied && target.confirmed(after) {
+                                String::new()
+                            } else {
+                                "Audio change not confirmed".into()
+                            };
+                            p.finish(generation);
                         }
+                    }
+                    if Instant::now() >= next_status {
+                        let notice = view.lock().unwrap().notice.clone();
+                        let mut snapshot = Snapshot {
+                            notice,
+                            audio: backend.read(),
+                            ..Default::default()
+                        };
+                        if let Some(conn) = &system {
+                            read_system(conn, &mut snapshot);
+                        }
+                        *view.lock().unwrap() = snapshot;
+                        next_status = Instant::now() + Duration::from_secs(2);
+                    }
+                    match receive
+                        .recv_timeout(next_status.saturating_duration_since(Instant::now()))
+                    {
+                        Ok(Request::WakeAudio) => {}
                         Ok(Request::SampleAudio(serial, key, deadline)) => {
                             let (audio, feedback) =
                                 key_feedback(&backend, audio_controls, key, deadline, || {
@@ -177,16 +223,30 @@ impl Handle {
             send,
             sampled,
             audio_controls,
+            pending,
         })
     }
     pub(crate) fn snapshot(&self) -> Snapshot {
-        self.state.lock().unwrap().clone()
+        let state = self.state.lock().unwrap();
+        let mut snapshot = state.clone();
+        if let Some(target) = self.pending.lock().unwrap().target {
+            snapshot.audio = snapshot.audio.map(|audio| target.preview(audio));
+        }
+        snapshot
     }
     pub(crate) fn controls(&self) -> bool {
         self.audio_controls
     }
     pub(crate) fn send(&self, action: AudioAction) -> bool {
-        self.audio_controls && self.send.try_send(Request::Apply(action)).is_ok()
+        if !self.audio_controls || !self.pending.lock().unwrap().submit(action) {
+            return false;
+        }
+        // A full channel already wakes the worker. The latest intent lives in
+        // the coalescing slot, not in the channel; no final slider value is lost.
+        !matches!(
+            self.send.try_send(Request::WakeAudio),
+            Err(mpsc::TrySendError::Disconnected(_))
+        )
     }
     /// An authenticated routed key requests a fresh sample, optionally applying an explicitly enabled action.
     pub(crate) fn request_sample(&self, serial: u64, key: MediaKey, deadline: Instant) -> bool {
@@ -202,6 +262,32 @@ impl Handle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rapid_audio_intents_keep_the_final_value() {
+        let audio = audio::parse_test_audio();
+        let mut pending = PendingAudio::default();
+        assert!(pending.submit(AudioAction::Volume {
+            expected: audio,
+            value: 20
+        }));
+        let old = pending.generation;
+        for value in 21..=90 {
+            assert!(pending.submit(AudioAction::Volume {
+                expected: audio,
+                value
+            }));
+        }
+        assert!(pending.submit(AudioAction::Mute {
+            expected: audio,
+            value: true
+        }));
+        pending.finish(old);
+        let preview = pending.target.unwrap().preview(audio);
+        assert_eq!(preview.volume, 90);
+        assert!(preview.muted);
+        pending.finish(pending.generation);
+        assert!(pending.target.is_none());
+    }
     #[test]
     fn network_status_labels() {
         assert_eq!(network_label(70, 4), "Internet connected");

@@ -207,6 +207,29 @@ if split:
     wait(lambda: snapshot()["mapped_layers"] == base + 1, "split quick settings")
     key("motion", 640 + offset[0], 200 + offset[1])
     shot("split-settings")
+    # Physical input through the nested Wayland path, with a private wpctl
+    # adapter which records actual command values and observable mute state.
+    volume_file = root / "home/fixture-volume"
+    mute_file = root / "home/fixture-muted"
+    def volume():
+        return float(volume_file.read_text())
+    click(1035, 238)
+    wait(lambda: .25 < volume() < .65, "direct slider click")
+    before_wheel = volume()
+    key("scroll", 1035 + offset[0], 238 + offset[1], -15)
+    wait(lambda: volume() > before_wheel, "wheel up raises volume")
+    before_wheel = volume()
+    key("scroll", 1035 + offset[0], 238 + offset[1], 15)
+    wait(lambda: volume() < before_wheel, "wheel down lowers volume")
+    key("drag", 930 + offset[0], 238 + offset[1], 1175 + offset[0], 238 + offset[1])
+    wait(lambda: volume() > .80, "drag reaches final volume")
+    assert len(set((root / "home/fixture-volume-log").read_text().splitlines())) > 4, "drag must apply intermediate values"
+    click(890, 238)
+    wait(lambda: mute_file.read_text() == "1", "speaker icon mutes")
+    click(890, 238)
+    wait(lambda: mute_file.read_text() == "0", "speaker icon unmutes")
+    shot("split-volume-control")
+    print("PASS direct click, wheel, drag and speaker-icon mute through private audio backend", flush=True)
     # A click *inside* Quick Settings must not dismiss it.
     click(930, 190)
     assert snapshot()["mapped_layers"] == base + 1, "quick setting dismissed inside its bounds"

@@ -43,11 +43,29 @@ impl StatusView {
         }
     }
 
-    fn volume(&self, audio: Audio, value: u8) {
-        self.service.send(AudioAction::Volume {
-            expected: audio,
-            value,
-        });
+    fn volume(&self, expected: Audio, value: u8, cx: &mut Context<Self>) {
+        if let Some(audio) = self
+            .service
+            .snapshot()
+            .audio
+            .filter(|a| a.sink == expected.sink)
+            && audio.volume != u16::from(value)
+            && self.service.send(AudioAction::Volume {
+                expected: audio,
+                value,
+            })
+        {
+            cx.notify();
+        }
+    }
+
+    fn drag_volume(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        if let Some(expected) = self.armed {
+            let b = self.track.get();
+            if let Some(value) = slider_value(f32::from(x - b.left()), f32::from(b.size.width)) {
+                self.volume(expected, value, cx);
+            }
+        }
     }
 }
 impl StatusView {
@@ -88,6 +106,22 @@ impl StatusView {
     }
 }
 
+fn slider_value(x: f32, width: f32) -> Option<u8> {
+    (x.is_finite() && width.is_finite() && width > 0.)
+        .then(|| (100. * x / width).round().clamp(0., 100.) as u8)
+}
+fn wheel_volume(current: u16, delta: gpui::ScrollDelta) -> u8 {
+    let y = match delta {
+        gpui::ScrollDelta::Lines(p) => p.y * (5. / 3.),
+        gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / 8.,
+    };
+    if !y.is_finite() || y == 0. {
+        return current.min(100) as u8;
+    }
+    let step = y.round().abs().max(1.) * y.signum();
+    (f32::from(current.min(100)) + step).clamp(0., 100.) as u8
+}
+
 impl gpui::Render for StatusView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = self.service.snapshot();
@@ -101,6 +135,25 @@ impl gpui::Render for StatusView {
         };
 
         let mut root = keyboard_group(col())
+            .id("quick-settings-content")
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                if event.pressed_button == Some(MouseButton::Left) {
+                    this.drag_volume(event.position.x, cx);
+                } else {
+                    this.armed = None;
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
+                    this.drag_volume(event.position.x, cx);
+                    this.armed = None;
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.armed = None),
+            )
             .size_full()
             .p_3()
             .gap_2()
@@ -195,156 +248,137 @@ impl gpui::Render for StatusView {
         if let Some(audio) = s.audio {
             let capture = self.track.clone();
             let enabled = self.service.controls() && audio.sink.is_some();
-            let available = if enabled {
-                ActionAvailability::Ready
-            } else {
-                ActionAvailability::Disabled
-            };
             sound_card = sound_card
                 .child(
                     row()
-                        .justify_between()
                         .items_center()
-                        .child(
-                            row()
-                                .gap_1()
-                                .items_center()
-                                .child(icon_view(
-                                    if audio.muted {
-                                        Icon::SpeakerMuted
-                                    } else {
-                                        Icon::Speaker
-                                    },
-                                    15.,
-                                    if audio.muted {
-                                        Role::Muted
-                                    } else {
-                                        Role::Accent
-                                    },
-                                ))
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child("Sound"),
-                                ),
-                        )
-                        .child(div().text_size(px(12.)).child(format!(
-                            "{}%{}",
-                            audio.volume,
-                            if audio.muted { " · Muted" } else { "" }
-                        ))),
-                )
-                .child(
-                    div()
-                        .id("volume-track")
-                        .relative()
-                        .w_full()
-                        .h(px(24.))
-                        .flex()
-                        .items_center()
+                        .gap_2()
+                        .child(if enabled {
+                            bd_gui::icon_button(
+                                "mute-output",
+                                if audio.muted {
+                                    Icon::SpeakerMuted
+                                } else {
+                                    Icon::Speaker
+                                },
+                                if audio.muted { "Unmute" } else { "Mute" },
+                                audio.muted,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(current) = this
+                                    .service
+                                    .snapshot()
+                                    .audio
+                                    .filter(|a| a.sink == audio.sink)
+                                    && this.service.send(AudioAction::Mute {
+                                        expected: current,
+                                        value: !current.muted,
+                                    })
+                                {
+                                    cx.notify();
+                                }
+                            }))
+                            .into_any_element()
+                        } else {
+                            icon_view(
+                                if audio.muted {
+                                    Icon::SpeakerMuted
+                                } else {
+                                    Icon::Speaker
+                                },
+                                18.,
+                                Role::Muted,
+                            )
+                            .into_any_element()
+                        })
                         .child(
                             div()
-                                .w_full()
-                                .h(px(20.))
-                                .rounded_full()
-                                .bg(color(Role::Raised))
+                                .id("volume-track")
+                                .relative()
+                                .flex_1()
+                                .min_w(px(40.))
+                                .h(px(28.))
+                                .flex()
+                                .items_center()
                                 .child(
                                     div()
-                                        .h_full()
+                                        .w_full()
+                                        .h(px(20.))
                                         .rounded_full()
-                                        .w(gpui::relative(f32::from(audio.volume.min(100)) / 100.))
-                                        .bg(color(Role::Accent)),
-                                ),
+                                        .bg(color(Role::Raised))
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .rounded_full()
+                                                .w(gpui::relative(
+                                                    f32::from(audio.volume.min(100)) / 100.,
+                                                ))
+                                                .bg(color(if audio.muted {
+                                                    Role::Muted
+                                                } else {
+                                                    Role::Accent
+                                                })),
+                                        ),
+                                )
+                                .child(
+                                    canvas(move |b, _, _| capture.set(b), |_, (), _, _| {})
+                                        .absolute()
+                                        .inset_0(),
+                                )
+                                .when(enabled, |d| {
+                                    d.cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(
+                                                move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                                    this.armed = this
+                                                        .track
+                                                        .get()
+                                                        .contains(&event.position)
+                                                        .then_some(audio);
+                                                    this.drag_volume(event.position.x, cx);
+                                                },
+                                            ),
+                                        )
+                                        .on_scroll(cx.listener(
+                                            move |this, event: &gpui::ScrollEvent, _, cx| {
+                                                if let Some(current) = this
+                                                    .service
+                                                    .snapshot()
+                                                    .audio
+                                                    .filter(|a| a.sink == audio.sink)
+                                                {
+                                                    this.volume(
+                                                        current,
+                                                        wheel_volume(current.volume, event.delta),
+                                                        cx,
+                                                    );
+                                                    cx.stop_propagation();
+                                                }
+                                            },
+                                        ))
+                                }),
                         )
                         .child(
-                            canvas(move |b, _, _| capture.set(b), |_, (), _, _| {})
-                                .absolute()
-                                .inset_0(),
-                        )
-                        .when(enabled, |d| {
-                            d.cursor_pointer()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
-                                        this.armed = this
-                                            .track
-                                            .get()
-                                            .contains(&event.position)
-                                            .then_some(audio);
-                                    }),
-                                )
-                                .on_mouse_up_out(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, _| this.armed = None),
-                                )
-                                .on_mouse_up(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, event: &gpui::MouseUpEvent, _, _| {
-                                        let b = this.track.get();
-                                        let width = f32::from(b.size.width);
-                                        let Some(expected) = this.armed.take() else {
-                                            return;
-                                        };
-                                        if width > 0. && b.contains(&event.position) {
-                                            let value = ((f32::from(event.position.x - b.left())
-                                                / width)
-                                                * 100.)
-                                                .round()
-                                                .clamp(0., 100.)
-                                                as u8;
-                                            this.volume(expected, value);
-                                        }
-                                    }),
-                                )
-                        }),
+                            div()
+                                .w(px(44.))
+                                .text_right()
+                                .text_size(px(12.))
+                                .child(format!("{}%", audio.volume)),
+                        ),
                 )
-                .child(
-                    row()
-                        .gap_1()
-                        .child(action_button(
-                            "down",
-                            "− 5",
-                            ButtonVariant::Secondary,
-                            available,
-                            cx.listener(move |this, _, _, _| {
-                                this.volume(audio, audio.volume.saturating_sub(5).min(100) as u8)
+                .when(!enabled, |d| {
+                    d.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(color(Role::Muted))
+                            .child(if self.service.controls() {
+                                "Audio output unavailable"
+                            } else {
+                                "Audio controls unavailable"
                             }),
-                        ))
-                        .child(action_button(
-                            "up",
-                            "+ 5",
-                            ButtonVariant::Secondary,
-                            available,
-                            cx.listener(move |this, _, _, _| {
-                                this.volume(audio, audio.volume.saturating_add(5).min(100) as u8)
-                            }),
-                        ))
-                        .child(action_button(
-                            "mute",
-                            if audio.muted { "Unmute" } else { "Mute" },
-                            ButtonVariant::Secondary,
-                            available,
-                            cx.listener(move |this, _, _, _| {
-                                this.service.send(AudioAction::Mute {
-                                    expected: audio,
-                                    value: !audio.muted,
-                                });
-                            }),
-                        )),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(color(Role::Muted))
-                        .child(if enabled {
-                            "Volume changes affect the shared default audio sink."
-                        } else if self.service.controls() {
-                            "Audio output is unavailable; controls disabled."
-                        } else {
-                            "Audio controls unavailable in this session."
-                        }),
-                );
+                    )
+                });
         } else {
             sound_card = sound_card
                 .child(section_label("Sound"))
@@ -515,7 +549,7 @@ impl StatusSurface {
         {
             return;
         }
-        let height = if notifications.is_some() { 300. } else { 260. }
+        let height = if notifications.is_some() { 260. } else { 220. }
             + if control
                 .as_ref()
                 .is_some_and(|c| c.snapshot().native_session)
@@ -551,5 +585,21 @@ impl StatusSurface {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod slider_tests {
+    use super::*;
+    #[test]
+    fn direct_click_drag_clamps_and_scroll_adjusts() {
+        assert_eq!(slider_value(50., 200.), Some(25));
+        assert_eq!(slider_value(-50., 200.), Some(0));
+        assert_eq!(slider_value(220., 200.), Some(100));
+        assert_eq!(slider_value(10., 0.), None);
+        let wheel = |y| gpui::ScrollDelta::Lines(gpui::point(0., y));
+        assert_eq!(wheel_volume(55, wheel(3.)), 60);
+        assert_eq!(wheel_volume(3, wheel(-3.)), 0);
+        assert_eq!(wheel_volume(98, wheel(6.)), 100);
     }
 }

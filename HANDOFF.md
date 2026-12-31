@@ -196,3 +196,15 @@ replacement with an unchanged ordinary window, and prior terminal focus,
 media/calendar and Settings lifecycle behavior. Session backend is isolated
 in services/session.rs. Real Lock action appears only when the native
 compositor reports an installed explicitly enabled trusted PAM provider.
+
+## 2026-12-31 · Direct volume control
+Live testing confirmed sound and actual native Logout to the TTY. Quick Settings
+now uses one horizontal speaker/slider/percentage control: click or drag
+to set volume immediately, wheel to adjust, speaker to mute or unmute.
+Bounded latest-value coalescing prevents stale drag positions from delaying
+the final request; the exact output identity is rechecked and service
+results are read back. No separate mute or increment buttons. The private
+Split smoke used real nested pointer events and a disposable wpctl adapter
+to verify click, wheel directions, multiple intermediate drag values,
+final value and icon mute/unmute. No host audio changed. Physical interaction
+with the updated staged shell still needs a hardware retest.
