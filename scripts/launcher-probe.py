@@ -73,6 +73,17 @@ try:
     wait(opened,"Super+Space opened one shell layer")
     time.sleep(.5)
     shot("launcher-keyboard")
+    # Resting on a shortened name shows it in full; leaving clears it.
+    motion(424,500)
+    time.sleep(1.2)
+    shot("launcher-hint")
+    motion(1000,300)
+    time.sleep(.5)
+    shot("launcher-hint-cleared")
+    plain,hint,cleared=(Image.open(logs/(n+".png")).convert("RGB").crop((300,80,980,740)) for n in ("launcher-keyboard","launcher-hint","launcher-hint-cleared"))
+    grown=ImageChops.difference(plain,hint).getbbox()
+    assert grown and grown[2]-grown[0]>200,"hover did not show the full app name"
+    assert not ImageChops.difference(plain,cleared).getbbox(),"app name stayed after the pointer left"
     key("files")
     time.sleep(.5)
     shot("launcher-keyboard-search")

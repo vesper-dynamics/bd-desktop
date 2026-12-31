@@ -27,6 +27,14 @@ chmod 700 "$tmp/run"
 for name in Files Terminal Browser Viewer Convert Notes Player; do
     printf '[Desktop Entry]\nType=Application\nName=%s\nExec=/usr/bin/true\n' "$name" > "$tmp/data/applications/$name.desktop"
 done
+cat >"$tmp/data/applications/aaa-long.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=A Similarly Named Image Tool For Photographs
+GenericName=Photo editor
+Comment=Told apart only by its full name
+Exec=/usr/bin/true
+ENTRY
 trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
 cat >"$tmp/inner.sh" <<'INNER'
 #!/bin/bash

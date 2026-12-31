@@ -16,20 +16,6 @@ fn icon(entry: &Entry) -> impl IntoElement {
             .into_any_element()
     }
 }
-struct TrayTooltip(String);
-impl gpui::Render for TrayTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(color(Role::Border))
-            .bg(color(Role::Panel))
-            .text_color(color(Role::Body))
-            .child(self.0.clone())
-    }
-}
 pub(super) fn strip(handle: &Handle, cx: &mut Context<super::panel::Panel>) -> Div {
     let snapshot = handle.snapshot();
     let mut strip = row().gap_1().items_center();
@@ -52,7 +38,7 @@ pub(super) fn strip(handle: &Handle, cx: &mut Context<super::panel::Panel>) -> D
                 .cursor_pointer()
                 .hover(|d| d.bg(color(Role::Hover)))
                 .focus_visible(|d| d.bg(color(Role::Focus)))
-                .tooltip(move |_, cx| cx.new(|_| TrayTooltip(title.clone())).into())
+                .tooltip(move |_, cx| cx.new(|_| super::hint::Hint::new(title.clone())).into())
                 .child(icon(item))
                 .on_click(move |_, _, _| {
                     client.activate(id.clone());

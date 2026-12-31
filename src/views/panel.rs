@@ -1379,7 +1379,7 @@ impl Panel {
                         } else {
                             "Show desktop"
                         };
-                        cx.new(|_| PinHint(label.into())).into()
+                        cx.new(|_| super::hint::Hint::new(label)).into()
                     })
                     .on_click(cx.listener(|panel, _, _, cx| {
                         panel.close_other_popovers(None, cx);
@@ -1485,7 +1485,7 @@ impl gpui::Render for Panel {
             }
             return keyboard_group(row())
                 .id("panel-root")
-                .on_mouse_exit(clear_hover_on_exit)
+                .on_mouse_exit(super::hint::clear_on_exit)
                 .size_full()
                 .items_center()
                 .text_color(color(Role::Body))
@@ -1515,7 +1515,7 @@ impl gpui::Render for Panel {
         let dock = self.layout.presentation == Presentation::Dock;
         keyboard_group(row())
             .id("panel-root")
-            .on_mouse_exit(clear_hover_on_exit)
+            .on_mouse_exit(super::hint::clear_on_exit)
             .size_full()
             .px_3()
             .when(dock, |d| {
@@ -1548,31 +1548,6 @@ impl gpui::Render for Panel {
             )
             .into_any_element()
     }
-}
-
-struct PinHint(String);
-impl gpui::Render for PinHint {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(color(Role::Panel))
-            .text_color(color(Role::Body))
-            .child(self.0.clone())
-    }
-}
-/// GPUI tooltips follow pointer motion only, so one shown as the pointer leaves
-/// a layer surface would stay over its neighbours. End with motion outside.
-fn clear_hover_on_exit(event: &gpui::MouseExitEvent, window: &mut Window, cx: &mut App) {
-    let event = gpui::MouseMoveEvent {
-        position: gpui::point(px(-1.), px(-1.)),
-        pressed_button: event.pressed_button,
-        modifiers: event.modifiers,
-    };
-    window.defer(cx, move |window, cx| {
-        window.dispatch_event(gpui::PlatformInput::MouseMove(event), cx);
-    });
 }
 
 fn island_group(applet: Applet) -> u8 {

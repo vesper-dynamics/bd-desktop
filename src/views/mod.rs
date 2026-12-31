@@ -3,6 +3,7 @@ mod activity_book;
 mod attention;
 pub use activity_book::open_activity_book;
 mod calendar;
+mod hint;
 pub use attention::{AttentionView, open_attention};
 mod launcher;
 mod layout_editor;

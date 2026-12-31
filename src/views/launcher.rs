@@ -267,6 +267,8 @@ impl gpui::Render for LauncherView {
         }
         let content =
             keyboard_group(div())
+                .id("launcher-root")
+                .on_mouse_exit(super::hint::clear_on_exit)
                 .on_key_down(cx.listener(Self::key))
                 .size_full()
                 .flex()
@@ -400,6 +402,7 @@ impl gpui::Render for LauncherView {
                                 let launchable = app.launch.is_ok();
                                 let selected = self.state.selected == Some(row_index);
                                 let tile_click = host.clone();
+                                let hint = app.clone();
                                 grid = grid.child(
                                     div()
                                         .id(("application-tile", index))
@@ -421,6 +424,9 @@ impl gpui::Render for LauncherView {
                                         .items_center()
                                         .justify_center()
                                         .gap_1()
+                                        .tooltip(move |_, cx| {
+                                            cx.new(|_| super::hint::Hint::app(&hint)).into()
+                                        })
                                         .on_click(move |_, window, cx| {
                                             tile_click.update(cx, |view, cx| {
                                                 view.state.selected = Some(row_index);
@@ -485,6 +491,7 @@ impl gpui::Render for LauncherView {
                                             let is_pinned = view.state.pinned.contains(&app.id);
                                             let clicked = host.clone();
                                             let row_click = host.clone();
+                                            let hint = app.clone();
                                             let launchable = app.launch.is_ok();
                                             let selected = view.state.selected == Some(row_index);
                                             div()
@@ -509,6 +516,9 @@ impl gpui::Render for LauncherView {
                                     .justify_between()
                                     .gap_2()
                                     .cursor_pointer()
+                                    .tooltip(move |_, cx| {
+                                        cx.new(|_| super::hint::Hint::app(&hint)).into()
+                                    })
                                     .on_click(move |_, window, cx| {
                                         row_click.update(cx, |view, cx| {
                                             view.state.selected = Some(row_index);

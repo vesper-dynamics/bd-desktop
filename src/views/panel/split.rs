@@ -430,7 +430,7 @@ impl Panel {
         }
         keyboard_group(row())
             .id("split-top")
-            .on_mouse_exit(super::clear_hover_on_exit)
+            .on_mouse_exit(super::super::hint::clear_on_exit)
             .size_full()
             .items_center()
             .text_color(color(Role::Body))
@@ -605,7 +605,7 @@ impl Panel {
             .child(div().w(px(0.)));
         keyboard_group(row())
             .id("split-dock")
-            .on_mouse_exit(super::clear_hover_on_exit)
+            .on_mouse_exit(super::super::hint::clear_on_exit)
             .size_full()
             .items_center()
             .justify_center()
