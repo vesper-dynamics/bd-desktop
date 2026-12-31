@@ -1,4 +1,5 @@
 //! Named desktop surfaces and explicit shell controls. No session or display settings are changed.
+mod dock_motion;
 pub(super) mod settings_launch;
 mod split;
 use super::{
@@ -74,6 +75,7 @@ pub(super) struct Panel {
     info_width: bd_gui::motion::MotionValue,
     info_bell: bd_gui::motion::MotionValue,
     media_width: bd_gui::motion::MotionValue,
+    dock_motion: dock_motion::DockMotion,
     last_mini: Option<crate::services::media::Player>,
     last_notice: Option<u64>,
     notice_pulse: Option<(String, Instant)>,
@@ -737,6 +739,9 @@ impl Panel {
         let rounded_glass = self.layout.uses_rounded_glass();
         let split = self.layout.presentation == Presentation::Split;
         let has_icon = icon.is_some();
+        let dock_key = format!("{id_prefix}:{}", entry.key);
+        let dock_image_size = self.dock_motion.size(&dock_key, 23.);
+        let dock_fallback_size = self.dock_motion.size(&dock_key, 22.);
         let dock_icon_only =
             split || (self.layout.presentation.is_floating() && has_icon && entry.pinned);
         let label = entry.button_label(if entry.pinned { 14 } else { 22 });
@@ -778,7 +783,9 @@ impl Panel {
             .h(px(32.))
             .px_2()
             .when(split, |d| d.w(px(38.)).px_0().justify_center())
-            .when(rounded_glass, |d| d.rounded_full().px_3())
+            .when(rounded_glass, |d| {
+                d.rounded_full().when(!split, |d| d.px_3())
+            })
             .when(!rounded_glass, |d| d.rounded_md())
             .border_1()
             .border_color(if active {
@@ -796,11 +803,16 @@ impl Panel {
             .gap_1()
             .items_center()
             .when_some(icon, |d, path| {
-                d.child(gpui::img(path).size(px(if split { 23. } else { 20. })))
+                d.child(gpui::img(path).size(px(if split { dock_image_size } else { 20. })))
             })
             .when(split && !has_icon, |d| {
-                d.child(bd_gui::icon_view(bd_gui::Icon::Apps, 22., Role::Muted))
+                d.child(bd_gui::icon_view(
+                    bd_gui::Icon::Apps,
+                    dock_fallback_size,
+                    Role::Muted,
+                ))
             })
+            .when(split, |d| d.child(self.dock_motion.slot(dock_key)))
             .when(!dock_icon_only, |d| {
                 d.child(
                     div()
@@ -1072,7 +1084,13 @@ impl Panel {
                             .when(open, |d| d.bg(color(Role::Focus)))
                             .hover(|d| d.bg(color(Role::Hover)))
                             .focus_visible(|d| d.border_2().border_color(color(Role::Accent)))
-                            .child(bd_gui::icon_view(bd_gui::Icon::Apps, 19., Role::Body))
+                            .child(bd_gui::icon_view(
+                                bd_gui::Icon::Apps,
+                                self.dock_motion.size("apps", 19.),
+                                Role::Body,
+                            ))
+                            .relative()
+                            .child(self.dock_motion.slot("apps".into()))
                             .on_click(cx.listener(|panel, e, w, cx| {
                                 let origin = panel.menu_origin(e, w, cx);
                                 panel.toggle_launcher(origin, cx);
@@ -1878,6 +1896,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 info_width: bd_gui::motion::MotionValue::new(148., Instant::now()),
                 info_bell: bd_gui::motion::MotionValue::new(0., Instant::now()),
                 media_width: bd_gui::motion::MotionValue::new(0., Instant::now()),
+                dock_motion: Default::default(),
                 last_mini: None,
                 last_notice: None,
                 notice_pulse: None,

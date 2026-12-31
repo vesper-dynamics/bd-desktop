@@ -530,6 +530,10 @@ impl Panel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let now = Instant::now();
+        if self.dock_motion.update(window, cx.reduce_motion(), now) {
+            window.request_animation_frame();
+        }
         let bounds: IslandBounds = Default::default();
         let mut apps = row().gap_1().items_center();
         for applet in [
@@ -555,7 +559,6 @@ impl Panel {
         }
         let viewport = f32::from(window.viewport_size().width);
         let max_mini = (viewport * 0.27).min(264.);
-        let now = Instant::now();
         self.media_width.retarget(
             if live { max_mini } else { 0. },
             if cx.reduce_motion() {
@@ -590,6 +593,9 @@ impl Panel {
             0.
         });
         let dock = split_capsule(&bounds, apps)
+            .id("dock-magnification")
+            .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_hover(cx.listener(|_, _, _, cx| cx.notify()))
             .max_w(px((viewport - side * 2. - 16.).max(100.)))
             .overflow_hidden()
             .child(div().w(px(0.)));
