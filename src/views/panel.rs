@@ -90,6 +90,7 @@ pub(super) struct Panel {
     app_icons: std::collections::BTreeMap<String, Option<std::path::PathBuf>>,
     launcher: Option<WindowHandle<LauncherView>>,
     opening: bool,
+    launcher_toggle_pending: bool,
     settings_launch: settings_launch::SettingsLaunch,
     tasks: Option<crate::live_tasks::LiveTasks>,
     single_enter: bool,
@@ -436,7 +437,11 @@ impl Panel {
             let result = opening.await;
             let _ = weak.update(cx, |panel, cx| {
                 panel.opening = false;
+                let close = std::mem::take(&mut panel.launcher_toggle_pending);
                 match result {
+                    Ok(handle) if close => {
+                        let _ = handle.update(cx, |_, w, _| w.remove_window());
+                    }
                     Ok(handle) => panel.launcher = Some(handle),
                     Err(e) => eprintln!("Pin review unavailable: {e}"),
                 }
@@ -632,10 +637,12 @@ impl Panel {
             .open(spec, &tasks, self.control.as_ref())
     }
 
-    fn open_launcher(&mut self, origin: Origin, cx: &mut Context<Self>) {
+    fn toggle_launcher(&mut self, origin: Origin, cx: &mut Context<Self>) {
         if self.opening {
+            self.launcher_toggle_pending = !self.launcher_toggle_pending;
             return;
         }
+        let origin = origin.at_center();
         self.close_other_popovers(Some(PopoverSlot::Launcher), cx);
         if let Some(existing) = self.launcher.take()
             && existing
@@ -680,7 +687,11 @@ impl Panel {
             let result = opening.await;
             let _ = weak.update(cx, |panel: &mut Panel, cx| {
                 panel.opening = false;
+                let close = std::mem::take(&mut panel.launcher_toggle_pending);
                 match result {
+                    Ok(handle) if close => {
+                        let _ = handle.update(cx, |_, w, _| w.remove_window());
+                    }
                     Ok(handle) => {
                         let _ = handle.update(cx, |view, window, cx| {
                             window.activate_window();
@@ -1064,7 +1075,7 @@ impl Panel {
                             .child(bd_gui::icon_view(bd_gui::Icon::Apps, 19., Role::Body))
                             .on_click(cx.listener(|panel, e, w, cx| {
                                 let origin = panel.menu_origin(e, w, cx);
-                                panel.open_launcher(origin, cx);
+                                panel.toggle_launcher(origin, cx);
                             }))
                             .into_any_element(),
                     );
@@ -1076,7 +1087,7 @@ impl Panel {
                         bd_gui::icon_button("launcher", bd_gui::Icon::Apps, "Apps", open).on_click(
                             cx.listener(|panel, e, w, cx| {
                                 let origin = panel.menu_origin(e, w, cx);
-                                panel.open_launcher(origin, cx)
+                                panel.toggle_launcher(origin, cx)
                             }),
                         ),
                     )
@@ -1756,12 +1767,19 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
             };
             let volume_osd =
                 services.is_some() && crate::notifications::PrivateBus::environment().is_ok();
+            let control = crate::shell_control::ShellControl::with_services(
+                media.clone(),
+                volume_osd,
+                live_tasks,
+                true,
+            );
+            let poll_control = control.is_some();
             let poll_services =
                 notifications.is_some() || services.is_some() || tray.is_some() || media.is_some();
             cx.spawn(async move |weak, cx| {
                 loop {
                     cx.background_executor()
-                        .timer(if live_tasks || poll_services {
+                        .timer(if live_tasks || poll_services || poll_control {
                             Duration::from_millis(250)
                         } else {
                             Duration::from_secs(15)
@@ -1794,6 +1812,22 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                             ) {
                                 panel.toggle_overview(None, cx);
                             }
+                            if let Some(s) = panel
+                                .control
+                                .as_ref()
+                                .filter(|control| control.take_launcher_event())
+                                .map(|control| control.snapshot())
+                                .filter(|s| s.ok && s.output_width > 0 && s.output_height > 0)
+                            {
+                                let origin = Origin::centered(
+                                    panel.layout.presentation == Presentation::Split
+                                        || panel.layout.edge.bottom(),
+                                    panel.effective_reserve(),
+                                    s.output_width,
+                                    s.output_height,
+                                );
+                                panel.toggle_launcher(origin, cx);
+                            }
                             panel.osd.refresh(
                                 snapshot.as_ref(),
                                 volume_key,
@@ -1814,15 +1848,6 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 }
             })
             .detach();
-            let control = if live_tasks || media.is_some() || volume_osd {
-                crate::shell_control::ShellControl::with_services(
-                    media.clone(),
-                    volume_osd,
-                    live_tasks,
-                )
-            } else {
-                None
-            };
             let activity_book = if tasks.is_some() && control.is_some() {
                 crate::activity_book::Recorder::start(system_status)
             } else {
@@ -1864,6 +1889,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 app_icons: Default::default(),
                 launcher: None,
                 opening: false,
+                launcher_toggle_pending: false,
                 settings_launch: Default::default(),
                 tasks,
                 single_enter,

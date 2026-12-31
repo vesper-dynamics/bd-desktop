@@ -20,6 +20,23 @@ pub(super) struct Origin {
 }
 
 impl Origin {
+    /// The same output-centered palette anchor for keyboard and dock invocation.
+    pub fn centered(bottom: bool, reserve: bool, width: i32, height: i32) -> Self {
+        let width = width.max(1) as f32;
+        Self {
+            bottom,
+            reserve,
+            width,
+            height: height.max(1) as f32,
+            x: width / 2.,
+        }
+    }
+
+    pub fn at_center(mut self) -> Self {
+        self.x = self.width / 2.;
+        self
+    }
+
     pub fn from_position(
         bottom: bool,
         reserve: bool,

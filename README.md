@@ -296,6 +296,14 @@ does not rewrite the shared selection; future shared changes are still followed.
 
 ### Launcher search
 
+In the managed Baby Dragon shell, the dock Apps button and Super+Space
+toggle the same panel-owned palette. Split mode uses the compact,
+bottom-centered presentation with immediate search focus; closing by
+either entry point, Escape or outside dismissal restores the previous
+application focus. The standalone launcher is still available outside
+the shell, but is never started by the managed shortcut.
+
+
 The launcher ranks structured Desktop Entry metadata through bd-search.
 Ordinary fuzzy queries search all fields, with display names ranked above
 generic type, keywords, categories, comments and desktop IDs. Quoted phrases

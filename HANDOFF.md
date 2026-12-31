@@ -231,3 +231,18 @@ text while a wallpaper is loading. The shared Dragon theme is the product
 default while prior explicit palettes remain available. The private
 --split-default smoke starts with no settings document and waits for
 actual rendered red artwork, then exercises the existing Split controls.
+
+## 2026-12-31 · One Apps/search surface
+
+The managed compositor shortcut is consumed by the panel's private control
+worker and invokes precisely the same centered palette toggle as the dock.
+Async open/close parity avoids duplicate windows and lost second toggles.
+The compact Split palette keeps its bottom search field and existing
+exclusive input focus. The standalone CLI still exists outside a managed
+session. Optional scripts/launcher-smoke uses actual virtual seat keys,
+dock clicks, a private synthetic catalog and ordinary terminal. Verified
+one extra shell layer and no extra normal window; keyboard and dock
+palette screenshots matched, immediate Files search worked, each entry
+point closed the other's palette, Escape restored the original terminal,
+and subsequent typed bytes reached that terminal. No physical display,
+host credentials, package, or runtime overlay were modified.

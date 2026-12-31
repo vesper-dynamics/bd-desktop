@@ -193,6 +193,8 @@ pub struct ControlSnapshot {
     #[serde(default)]
     pub(crate) toggle_overview: bool,
     #[serde(default)]
+    pub(crate) toggle_launcher: bool,
+    #[serde(default)]
     pub(crate) media_keys: Vec<MediaKey>,
 }
 /// Lightweight sender and in-memory view. Dropping it stops the worker.
@@ -202,16 +204,18 @@ pub struct ShellControl {
     shared: Arc<Mutex<ControlSnapshot>>,
     volume_event: Arc<Mutex<Option<MediaKey>>>,
     overview_event: Arc<Mutex<bool>>,
+    launcher_event: Arc<Mutex<bool>>,
 }
 impl ShellControl {
     /// Connect only when a nested compositor explicitly provided both credentials.
     pub fn from_environment() -> Option<Self> {
-        Self::with_services(None, false, false)
+        Self::with_services(None, false, false, false)
     }
     pub(crate) fn with_services(
         media: Option<crate::services::media::Handle>,
         volume_osd: bool,
         overview: bool,
+        launcher: bool,
     ) -> Option<Self> {
         if !crate::live_tasks::nested_display_selected() {
             return None;
@@ -236,6 +240,8 @@ impl ShellControl {
         let volume = volume_event.clone();
         let overview_event = Arc::new(Mutex::new(false));
         let overview_pending = overview_event.clone();
+        let launcher_event = Arc::new(Mutex::new(false));
+        let launcher_pending = launcher_event.clone();
         std::thread::Builder::new()
             .name("bd-shell-control".into())
             .spawn(move || {
@@ -243,7 +249,7 @@ impl ShellControl {
                     let action = match receiver.recv_timeout(Duration::from_millis(250)) {
                         Ok(action) => action,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            if media.is_some() || volume_osd || overview {
+                            if media.is_some() || volume_osd || overview || launcher {
                                 Action::PollMedia
                             } else {
                                 Action::Snapshot
@@ -257,6 +263,8 @@ impl ShellControl {
                             error: Some("Nested control unavailable".into()),
                             ..Default::default()
                         });
+                    let toggle_launcher =
+                        snapshot.ok && launcher && std::mem::take(&mut snapshot.toggle_launcher);
                     if snapshot.ok {
                         if overview && std::mem::take(&mut snapshot.toggle_overview) {
                             let mut pending = overview_pending.lock().unwrap();
@@ -276,8 +284,15 @@ impl ShellControl {
                     } else {
                         *volume.lock().unwrap() = None;
                         *overview_pending.lock().unwrap() = false;
+                        *launcher_pending.lock().unwrap() = false;
                     }
                     *view.lock().unwrap() = snapshot;
+                    // Publish the successful output geometry before signaling
+                    // the UI; a first key press must not see stale dimensions.
+                    if toggle_launcher {
+                        let mut pending = launcher_pending.lock().unwrap();
+                        *pending = !*pending;
+                    }
                 }
             })
             .ok()?;
@@ -286,6 +301,7 @@ impl ShellControl {
             shared,
             volume_event,
             overview_event,
+            launcher_event,
         })
     }
     /// Get the latest snapshot without blocking the UI on I/O.
@@ -294,6 +310,9 @@ impl ShellControl {
     }
     pub(crate) fn take_volume_event(&self) -> Option<MediaKey> {
         self.volume_event.lock().unwrap().take()
+    }
+    pub(crate) fn take_launcher_event(&self) -> bool {
+        std::mem::take(&mut *self.launcher_event.lock().unwrap())
     }
     pub(crate) fn take_overview_event(&self) -> bool {
         std::mem::take(&mut *self.overview_event.lock().unwrap())
