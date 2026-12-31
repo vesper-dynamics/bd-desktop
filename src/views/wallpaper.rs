@@ -1,5 +1,5 @@
-//! Passive wallpaper layer: read only an explicitly recorded shared image;
-//! decode away from the UI, never scan directories or change a host background.
+//! Passive wallpaper layer: a built-in default or explicitly recorded image.
+//! Decode away from the UI; never scan directories or change host background.
 use bd_gui::{DesktopRole, DesktopSurface, Role, color};
 use bd_theme::settings::{
     MAX_WALLPAPER_BYTES, MAX_WALLPAPER_DIMENSION, MAX_WALLPAPER_PIXELS, ThemeStore, Wallpaper,
@@ -75,35 +75,50 @@ fn load(file: &WallpaperFile) -> Option<Art> {
     Some(art)
 }
 
+fn load_default() -> Option<Art> {
+    decode(
+        bd_theme::DEFAULT_WALLPAPER_PNG,
+        bd_theme::DEFAULT_WALLPAPER_DIMENSIONS,
+    )
+}
+
 /// Polling reload state is worker-owned, so a slow or corrupt file cannot
 /// synchronously block the UI. Changes to the setting replace the previous art;
 /// invalid/revoked data falls back to the themed default.
 #[derive(Default)]
 struct Poller {
+    initialized: bool,
     observed: Option<Wallpaper>,
     art: Option<Art>,
+    custom_active: bool,
 }
 impl Poller {
     fn poll(&mut self, store: &ThemeStore) -> bool {
         let choice = store.read_wallpaper().ok().flatten();
-        if choice != self.observed {
+        if !self.initialized || choice != self.observed {
+            self.initialized = true;
             self.observed = choice;
-            self.art = match &self.observed {
+            let custom = match &self.observed {
                 Some(Wallpaper::Image(file)) => load(file),
                 _ => None,
             };
+            self.custom_active = custom.is_some();
+            self.art = custom.or_else(load_default);
             if store.read_wallpaper().ok().flatten() != self.observed {
                 // A newer explicit selection arrived during decode. Keep the
                 // previous observation so the next tick loads the newest one.
                 self.art = None;
+                self.initialized = false;
+                self.custom_active = false;
             }
             return true;
         }
         if let Some(Wallpaper::Image(file)) = &self.observed
-            && self.art.is_some()
+            && self.custom_active
             && file.verify_identity().is_err()
         {
-            self.art = None;
+            self.custom_active = false;
+            self.art = load_default();
             return true;
         }
         false
@@ -111,6 +126,7 @@ impl Poller {
 }
 struct Background {
     art: Option<Art>,
+    ready: bool,
 }
 impl Background {
     fn new(cx: &mut Context<Self>) -> Self {
@@ -136,6 +152,7 @@ impl Background {
                                 cx.drop_image(old.backdrop, None);
                             }
                             view.art = worker.art.clone();
+                            view.ready = true;
                         }
                         // Also repaint a live theme change in the fallback.
                         cx.notify();
@@ -150,7 +167,10 @@ impl Background {
             })
             .detach();
         }
-        Self { art: None }
+        Self {
+            art: None,
+            ready: false,
+        }
     }
 }
 impl gpui::Render for Background {
@@ -175,7 +195,7 @@ impl gpui::Render for Background {
                         .object_fit(gpui::ObjectFit::Contain),
                 )
             })
-            .when(self.art.is_none(), |root| {
+            .when(self.ready && self.art.is_none(), |root| {
                 root.flex()
                     .items_center()
                     .justify_center()
@@ -221,21 +241,29 @@ mod tests {
         let (candidate, _) = WallpaperCandidate::read(&image).unwrap();
         let choice = Wallpaper::Image(candidate.with_dimensions(32, 16).unwrap());
         let mut poller = Poller::default();
+        assert!(poller.poll(&store));
+        let builtin = poller.art.as_ref().unwrap().image.size(0);
+        assert_eq!((builtin.width.0, builtin.height.0), (3840, 2160));
+        assert!(!poller.custom_active);
         assert!(!poller.poll(&store));
         assert!(!store.path().exists());
         store.write_wallpaper(None, &choice).unwrap();
         assert!(poller.poll(&store));
-        assert!(poller.art.is_some());
+        let custom = poller.art.as_ref().unwrap().image.size(0);
+        assert_eq!((custom.width.0, custom.height.0), (32, 16));
+        assert!(poller.custom_active);
         assert!(!poller.poll(&store));
         std::fs::write(&image, b"changed without explicit approval").unwrap();
         assert!(poller.poll(&store));
-        assert!(poller.art.is_none());
+        assert_eq!(poller.art.as_ref().unwrap().image.size(0), builtin);
+        assert!(!poller.custom_active);
         assert!(!poller.poll(&store));
         store
             .write_wallpaper(Some(&choice), &Wallpaper::Default)
             .unwrap();
         assert!(poller.poll(&store));
-        assert!(poller.art.is_none());
+        assert_eq!(poller.art.as_ref().unwrap().image.size(0), builtin);
+        assert!(!poller.custom_active);
     }
     #[test]
     fn bounded_decode_rejects_unknown_and_mismatched_dimensions() {

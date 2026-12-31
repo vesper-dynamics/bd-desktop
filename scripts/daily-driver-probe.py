@@ -157,6 +157,21 @@ def click(x, y):
 if split:
     base = snapshot()["mapped_layers"]
     shot("split-rest")
+    if os.environ["GALLERY_MODE"] == "--split-default":
+        from PIL import Image
+        assert not (root / "config/baby-dragon/settings.json").exists(), "default must not persist an implicit preference"
+        # Decoding the 4K default is asynchronous. Wait for actual red art
+        # well right of centre (the initial fallback cannot satisfy this).
+        def wallpaper_ready():
+            shot("split-rest")
+            with Image.open(logs / "split-rest.png") as im:
+                im = im.convert("RGB")
+                left = im.crop((50, 220, 350, 550))
+                right = im.crop((900, 250, 1150, 620))
+                red_pixels = sum(r > 70 and r > 2 * g and r > 2 * b for r, g, b in right.getdata())
+                return max(sum(px) for px in left.getdata()) < 100 and red_pixels > 500
+        wait(wallpaper_ready, "actual built-in 4K wallpaper", timeout=10)
+        print("PASS built-in default wallpaper, no persisted appearance preference", flush=True)
     click(640, 26)
     wait(lambda: snapshot()["mapped_layers"] == base + 1, "top-center calendar")
     shot("split-calendar")

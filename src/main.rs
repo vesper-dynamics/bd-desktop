@@ -159,7 +159,7 @@ fn main() {
         std::process::exit(2);
     }
     bd_gui::application().run(move |cx: &mut App| {
-        bd_gui::start_theme_sync(cx, bd_gui::DesktopTheme::Dark, theme);
+        bd_gui::start_theme_sync(cx, bd_gui::DesktopTheme::default(), theme);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()

@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 root="$PWD"
 if [[ "${1:-}" != --isolated ]]; then
     mode=${1:-test}
-    case "$mode" in test|--gallery-dark|--gallery-light|--split|--split-light) ;; *) echo "Usage: daily-driver-smoke [--gallery-dark|--gallery-light|--split|--split-light]" >&2; exit 2;; esac
+    case "$mode" in test|--gallery-dark|--gallery-light|--split|--split-light|--split-default) ;; *) echo "Usage: daily-driver-smoke [--gallery-dark|--gallery-light|--split|--split-light|--split-default]" >&2; exit 2;; esac
     target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
     cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture --example appearance-fixture
     (cd ../bd-settings && CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-settings)
@@ -191,7 +191,7 @@ JSON
 # Seed shared theme palette to Vesper Dusk.
 cat >"$tmp/config/baby-dragon/settings.json" <<'JSON'
 {
-  "palette": "vesper",
+  "theme": "dark",
   "icon_theme": "hicolor"
 }
 JSON
@@ -222,9 +222,14 @@ path.write_text(json.dumps(settings))
 PYGALLERY
 fi
 
-# Register the disposable wallpaper through the real reviewed ThemeStore.
-TMPROOT="$tmp" XDG_CONFIG_HOME="$tmp/config" BD_APPEARANCE_SMOKE=private \
-    "$target/debug/examples/appearance-fixture" set-file "$tmp/vesper-dusk.png"
+# Default mode deliberately has no shared appearance document. Other
+# modes register the disposable wallpaper through the reviewed ThemeStore.
+if [[ "$mode" == --split-default ]]; then
+    rm -- "$tmp/config/baby-dragon/settings.json"
+else
+    TMPROOT="$tmp" XDG_CONFIG_HOME="$tmp/config" BD_APPEARANCE_SMOKE=private \
+        "$target/debug/examples/appearance-fixture" set-file "$tmp/vesper-dusk.png"
+fi
 
 trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
 cat >"$tmp/inner.sh" <<'INNER'
@@ -263,6 +268,7 @@ env -i PATH="$tmp/bin:/usr/bin:/bin" HOME="$tmp/home" USER=fixture XDG_RUNTIME_D
     XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" \
     XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" \
     LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="kwin_scripting.debug=true" \
+    XDG_CURRENT_DESKTOP=BabyDragon XDG_SESSION_DESKTOP=baby-dragon \
     ROOT="$root" TMPROOT="$tmp" LOGS="$logs" GALLERY_MODE="$mode" BD_DAILY_SMOKE=private BD_OVERVIEW_SMOKE=private \
     COMP="$comp" DESKTOP="$target/debug/bd-desktop" SETTINGS="$target/debug/bd-settings" \
     EMBER="$root/../bd-ember/target/debug/bd-ember" \

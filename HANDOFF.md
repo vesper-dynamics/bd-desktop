@@ -220,3 +220,14 @@ with cancellation while waiting; restart and shutdown retain confirmation.
 No active power controls in a nested session. Strict tests and private
 Split smoke confirmed independent popup selection, audio input, Settings
 single-window behavior and prior window/shell regression coverage.
+
+## 2026-12-31 · Default Dragon appearance
+The exact user-approved 3840×2160 PNG is embedded once through bd-theme's
+built-in wallpaper bytes; the passive desktop layer decodes it off the UI
+thread. Absent or explicit Default settings resolve to that art without
+writing a preference. A valid explicitly selected image still wins; a
+revoked selection cannot retain the old art. The fallback no longer flashes
+text while a wallpaper is loading. The shared Dragon theme is the product
+default while prior explicit palettes remain available. The private
+--split-default smoke starts with no settings document and waits for
+actual rendered red artwork, then exercises the existing Split controls.
