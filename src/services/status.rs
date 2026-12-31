@@ -14,6 +14,7 @@ use audio::{AudioBackend, AudioTarget, WirePlumber, key_feedback};
 pub(crate) struct Snapshot {
     pub audio: Option<Audio>,
     pub network: Option<&'static str>,
+    pub wifi_enabled: Option<bool>,
     pub battery: Option<u8>,
     pub on_battery: Option<bool>,
     pub notice: String,
@@ -50,6 +51,7 @@ fn read_system(conn: &zbus::blocking::Connection, s: &mut Snapshot) {
     if owned(conn, nm)
         && let Ok(p) = Proxy::new(conn, nm, "/org/freedesktop/NetworkManager", nm)
     {
+        s.wifi_enabled = p.get_property::<bool>("WirelessEnabled").ok();
         s.network = p
             .get_property::<u32>("State")
             .ok()
@@ -128,6 +130,7 @@ impl Handle {
                     sink: None,
                 }),
                 network: Some("Internet connected"),
+                wifi_enabled: Some(true),
                 battery: Some(78),
                 on_battery: Some(true),
                 notice: String::new(),
@@ -304,6 +307,10 @@ mod tests {
         fn connectivity(&self) -> u32 {
             4
         }
+        #[zbus(property)]
+        fn wireless_enabled(&self) -> bool {
+            true
+        }
     }
     struct PowerFixture;
     #[zbus::interface(name = "org.freedesktop.UPower")]
@@ -356,6 +363,7 @@ mod tests {
             .unwrap();
         read_system(&client, &mut s);
         assert_eq!(s.network, Some("Internet connected"));
+        assert_eq!(s.wifi_enabled, Some(true));
         assert_eq!(s.on_battery, Some(true));
         assert_eq!(s.battery, Some(78));
     }

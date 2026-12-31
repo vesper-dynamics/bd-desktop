@@ -365,32 +365,53 @@ impl Panel {
             }));
         let mut system = row().gap_1().items_center();
         if let Some(service) = self.services.clone() {
+            use super::super::status::StatusSection;
             let snapshot = service.snapshot();
-            let mut indicators = row().gap_2().items_center();
-            if let Some(network) = snapshot.network {
-                indicators = indicators.child(bd_gui::icon_view(
-                    Icon::Network,
-                    16.,
-                    if matches!(network, "Internet connected" | "Connected") {
-                        Role::Body
-                    } else {
-                        Role::Alert
-                    },
-                ));
-            }
-            if let Some(audio) = snapshot.audio {
-                indicators = indicators.child(bd_gui::icon_view(
-                    if audio.muted {
+            let controls = [
+                ("split-wifi", Icon::Network, "Wi-Fi", StatusSection::Network),
+                (
+                    "split-sound",
+                    if snapshot.audio.is_some_and(|a| a.muted) {
                         Icon::SpeakerMuted
                     } else {
                         Icon::Speaker
                     },
-                    16.,
-                    Role::Body,
-                ));
+                    "Sound",
+                    StatusSection::Sound,
+                ),
+                (
+                    "split-power",
+                    Icon::Power,
+                    "Session",
+                    StatusSection::Session,
+                ),
+            ];
+            for (id, icon, hint, section) in controls {
+                let service = service.clone();
+                system = system.child(
+                    icon_button(id, icon, hint, self.status_surface.is_section_open(section))
+                        .on_click(cx.listener(move |p, e, w, cx| {
+                            let origin = p.menu_origin(e, w, cx);
+                            p.close_other_popovers(Some(PopoverSlot::Status), cx);
+                            p.status_surface.open_section(
+                                section,
+                                &service,
+                                p.notifications.clone(),
+                                p.control.clone(),
+                                origin,
+                                cx,
+                            );
+                        })),
+                );
+                if section == StatusSection::Sound {
+                    system = system.child(
+                        icon_button("split-settings", Icon::Settings, "Settings", false)
+                            .on_click(cx.listener(|p, _, _, cx| p.open_settings(cx))),
+                    );
+                }
             }
             if let Some(pct) = snapshot.battery {
-                indicators = indicators.child(
+                system = system.child(
                     row()
                         .gap_1()
                         .items_center()
@@ -398,43 +419,12 @@ impl Panel {
                         .child(format!("{pct}%")),
                 );
             }
-            if snapshot.network.is_none() && snapshot.audio.is_none() && snapshot.battery.is_none()
-            {
-                indicators = indicators.child(bd_gui::icon_view(Icon::Network, 16., Role::Muted));
-            }
+        } else {
             system = system.child(
-                div()
-                    .id("split-quick-settings")
-                    .role(gpui::Role::Button)
-                    .aria_label("Quick settings")
-                    .tab_index(0)
-                    .cursor_pointer()
-                    .rounded_full()
-                    .px_2()
-                    .h(px(30.))
-                    .flex()
-                    .items_center()
-                    .hover(|d| d.bg(color(Role::Hover)))
-                    .focus_visible(|d| d.border_2().border_color(color(Role::Accent)))
-                    .child(indicators)
-                    .on_click(cx.listener(move |p, e, w, cx| {
-                        let origin = p.menu_origin(e, w, cx);
-                        let notifications = p.notifications.clone();
-                        p.close_other_popovers(Some(PopoverSlot::Status), cx);
-                        p.status_surface.open(
-                            &service,
-                            notifications,
-                            p.control.clone(),
-                            origin,
-                            cx,
-                        );
-                    })),
+                icon_button("split-settings", Icon::Settings, "Settings", false)
+                    .on_click(cx.listener(|p, _, _, cx| p.open_settings(cx))),
             );
         }
-        system = system.child(
-            icon_button("split-settings", Icon::Settings, "Settings", false)
-                .on_click(cx.listener(|p, _, _, cx| p.open_settings(cx))),
-        );
         keyboard_group(row())
             .id("split-top")
             .size_full()

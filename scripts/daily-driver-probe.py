@@ -203,8 +203,8 @@ if split:
     shot("split-search")
     key("escape")
     wait(lambda: snapshot()["mapped_layers"] == base, "launcher closed")
-    click(1207, 26)
-    wait(lambda: snapshot()["mapped_layers"] == base + 1, "split quick settings")
+    click(1171, 26)
+    wait(lambda: snapshot()["mapped_layers"] == base + 1, "split sound")
     key("motion", 640 + offset[0], 200 + offset[1])
     shot("split-settings")
     # Physical input through the nested Wayland path, with a private wpctl
@@ -213,32 +213,50 @@ if split:
     mute_file = root / "home/fixture-muted"
     def volume():
         return float(volume_file.read_text())
-    click(1035, 238)
+    click(1050, 131)
     wait(lambda: .25 < volume() < .65, "direct slider click")
     before_wheel = volume()
-    key("scroll", 1035 + offset[0], 238 + offset[1], -15)
+    key("scroll", 1050 + offset[0], 131 + offset[1], -15)
     wait(lambda: volume() > before_wheel, "wheel up raises volume")
     before_wheel = volume()
-    key("scroll", 1035 + offset[0], 238 + offset[1], 15)
+    key("scroll", 1050 + offset[0], 131 + offset[1], 15)
     wait(lambda: volume() < before_wheel, "wheel down lowers volume")
-    key("drag", 930 + offset[0], 238 + offset[1], 1175 + offset[0], 238 + offset[1])
+    key("drag", 980 + offset[0], 131 + offset[1], 1180 + offset[0], 131 + offset[1])
     wait(lambda: volume() > .80, "drag reaches final volume")
     assert len(set((root / "home/fixture-volume-log").read_text().splitlines())) > 4, "drag must apply intermediate values"
-    click(890, 238)
+    click(950, 131)
     wait(lambda: mute_file.read_text() == "1", "speaker icon mutes")
-    click(890, 238)
+    click(950, 131)
     wait(lambda: mute_file.read_text() == "0", "speaker icon unmutes")
     shot("split-volume-control")
     print("PASS direct click, wheel, drag and speaker-icon mute through private audio backend", flush=True)
     # A click *inside* Quick Settings must not dismiss it.
-    click(930, 190)
+    click(930, 165)
     assert snapshot()["mapped_layers"] == base + 1, "quick setting dismissed inside its bounds"
     click(640, 400)
     wait(lambda: snapshot()["mapped_layers"] == base, "quick settings dismissed by outside click")
     print("PASS app drawer and quick settings have independent anchors", flush=True)
+    # Distinct Wi-Fi and session surfaces, and exactly one open at a time.
+    click(1135, 26)
+    wait(lambda: snapshot()["mapped_layers"] == base + 1, "Wi-Fi popup")
+    shot("split-wifi")
+    click(1120, 192)
+    opened_wifi = wait(lambda: snapshot()["windows"], "Wi-Fi settings mapped")
+    assert len(opened_wifi) == 1, opened_wifi
+    shot("split-connectivity-settings")
+    control({"kind": "close", "id": opened_wifi[0]["id"]})
+    wait(lambda: not snapshot()["windows"], "Wi-Fi settings closed")
+    time.sleep(.4)
+    click(1135, 26)
+    wait(lambda: snapshot()["mapped_layers"] == base + 1, "Wi-Fi popup reopened")
+    click(1243, 26)
+    wait(lambda: snapshot()["mapped_layers"] == base + 1, "session popup replaced Wi-Fi")
+    shot("split-session")
+    click(640, 400)
+    wait(lambda: snapshot()["mapped_layers"] == base, "session popup dismissed")
     # Real Settings lifecycle: repeated entry points reuse one process/window.
-    click(1243, 26)
-    click(1243, 26)
+    click(1207, 26)
+    click(1207, 26)
     opened = wait(lambda: snapshot()["windows"], "Settings mapped")
     assert len(opened) == 1, opened
     settings_id = opened[0]["id"]
@@ -254,26 +272,26 @@ if split:
     control({"kind": "close", "id": terminal["id"]})
     wait(lambda: len(snapshot()["windows"]) == 1, "terminal closed")
     print("PASS newly launched terminal received actual typing without click", flush=True)
-    click(1243, 26)
+    click(1207, 26)
     click(712, panel_y)
     time.sleep(.6)
     assert [w["id"] for w in snapshot()["windows"]] == [settings_id]
     control({"kind": "minimize", "id": settings_id})
     wait(lambda: snapshot()["windows"][0]["minimized"], "Settings minimized")
-    click(1243, 26)
+    click(1207, 26)
     wait(lambda: snapshot()["windows"][0]["active"] and not snapshot()["windows"][0]["minimized"], "Settings restored")
     assert [w["id"] for w in snapshot()["windows"]] == [settings_id]
     control({"kind": "close", "id": settings_id})
     wait(lambda: not snapshot()["windows"], "Settings closed")
     time.sleep(.5)
-    click(1243, 26)
+    click(1207, 26)
     reopened = wait(lambda: snapshot()["windows"], "Settings reopened")
     assert len(reopened) == 1 and reopened[0]["id"] != settings_id, reopened
     control({"kind": "close", "id": reopened[0]["id"]})
     wait(lambda: not snapshot()["windows"], "Settings closed again")
     print("PASS single Settings window; dock/gear reuse, restore and relaunch", flush=True)
     # Pointer snap and restore using the actual GPUI drag handle.
-    click(1243, 26)
+    click(1207, 26)
     win = wait(lambda: next((w for w in snapshot()["windows"] if w.get("committed_geometry") and w["active"]),None), "Settings ready to drag")
     wid=win["id"]
     original=win["committed_geometry"]

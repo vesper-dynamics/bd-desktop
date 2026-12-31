@@ -208,3 +208,15 @@ Split smoke used real nested pointer events and a disposable wpctl adapter
 to verify click, wheel directions, multiple intermediate drag values,
 final value and icon mute/unmute. No host audio changed. Physical interaction
 with the updated staged shell still needs a hardware retest.
+
+## 2026-12-31 · Separate system controls
+Split's top-right island now has individual Wi-Fi, Sound, Settings and
+Session controls. Popovers share one lifecycle, so changing controls
+replaces the previous surface. Sound opens its direct slider; Wi-Fi reports
+NetworkManager's actual radio and network state and routes to Connectivity
+in Settings (an existing Settings window is reused). The Session menu only
+offers real native actions: Logout directly requests normal app closure,
+with cancellation while waiting; restart and shutdown retain confirmation.
+No active power controls in a nested session. Strict tests and private
+Split smoke confirmed independent popup selection, audio input, Settings
+single-window behavior and prior window/shell regression coverage.

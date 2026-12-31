@@ -13,11 +13,35 @@ use bd_gui::{
     keyboard_group, progress_bar, row, section_label,
 };
 use gpui::{
-    Bounds, Context, MouseButton, Pixels, Window, WindowHandle, canvas, div, prelude::*, px,
+    Bounds, Context, MouseButton, Pixels, WeakEntity, Window, WindowHandle, canvas, div,
+    prelude::*, px,
 };
 use std::{cell::Cell, rc::Rc};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StatusSection {
+    Combined,
+    Sound,
+    Network,
+    Session,
+}
+impl StatusSection {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Combined => "Quick settings",
+            Self::Sound => "Sound",
+            Self::Network => "Wi-Fi",
+            Self::Session => "Session",
+        }
+    }
+    fn includes(self, section: Self) -> bool {
+        self == Self::Combined || self == section
+    }
+}
+
 pub(super) struct StatusView {
+    section: StatusSection,
+    panel: Option<WeakEntity<super::panel::Panel>>,
     service: Handle,
     notifications: Option<NoticeHandle>,
     panel_origin: Option<bool>,
@@ -31,6 +55,8 @@ pub(super) struct StatusView {
 impl StatusView {
     pub(super) fn fixture() -> Self {
         Self {
+            section: StatusSection::Combined,
+            panel: None,
             service: Handle::fixture(),
             notifications: None,
             panel_origin: None,
@@ -163,14 +189,15 @@ impl gpui::Render for StatusView {
                 row()
                     .justify_between()
                     .items_center()
-                    .child(section_label("Quick settings"))
+                    .child(section_label(self.section.title()))
                     .child(
                         bd_gui::icon_button("close-status", Icon::Close, "Close", false)
                             .on_click(|_, w, _| w.remove_window()),
                     ),
-            )
+            );
+        if self.section == StatusSection::Combined {
             // Cohesive status cards for network and power (read-only observations).
-            .child(
+            root = root.child(
                 row()
                     .gap_2()
                     .items_stretch()
@@ -220,9 +247,54 @@ impl gpui::Render for StatusView {
                             }),
                     ),
             );
+        }
+        if self.section == StatusSection::Network {
+            root = root.child(
+                card()
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        row()
+                            .gap_2()
+                            .items_center()
+                            .child(icon_view(Icon::Network, 18., Role::Accent))
+                            .child(match s.wifi_enabled {
+                                Some(true) => "Wi-Fi on",
+                                Some(false) => "Wi-Fi off",
+                                None => "Wi-Fi status unavailable",
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(color(Role::Muted))
+                            .child(network_text),
+                    )
+                    .child(action_button(
+                        "network-open-settings",
+                        "Wi-Fi settings",
+                        ButtonVariant::Secondary,
+                        if self.panel.is_some() {
+                            ActionAvailability::Ready
+                        } else {
+                            ActionAvailability::Disabled
+                        },
+                        cx.listener(|v, _, w, cx| {
+                            if let Some(panel) = v.panel.clone() {
+                                w.remove_window();
+                                let _ = panel.update(cx, |p, cx| p.open_connectivity_settings(cx));
+                            }
+                        }),
+                    )),
+            );
+        }
 
         // Real-functionality session quick toggles (only shown when the service is active).
-        if let Some(notifications) = self.notifications.clone() {
+        if self.section == StatusSection::Combined
+            && let Some(notifications) = self.notifications.clone()
+        {
             let dnd = notifications.snapshot().dnd;
             root = root.child(row().gap_2().child(action_button(
                 "quick-dnd",
@@ -385,11 +457,15 @@ impl gpui::Render for StatusView {
                 .child("Sound status unavailable");
         }
 
-        root = root.child(sound_card);
-        if let Some(control) = self.control.as_ref().filter(|c| {
-            let s = c.snapshot();
-            s.ok && s.native_session
-        }) {
+        if self.section.includes(StatusSection::Sound) {
+            root = root.child(sound_card);
+        }
+        if self.section.includes(StatusSection::Session)
+            && let Some(control) = self.control.as_ref().filter(|c| {
+                let s = c.snapshot();
+                s.ok && s.native_session
+            })
+        {
             let state = control.snapshot();
             let mut power = card().p_2().flex().flex_col().gap_1().child(
                 row()
@@ -416,11 +492,10 @@ impl gpui::Render for StatusView {
                     ));
             } else if let Some(pending) = self.pending_power {
                 power = power
-                    .child(if pending == SessionAction::Logout {
-                        "Close open apps and end the session?".to_owned()
-                    } else {
-                        format!("{} the computer? Save your work first.", pending.label())
-                    })
+                    .child(format!(
+                        "{} the computer? Save your work first.",
+                        pending.label()
+                    ))
                     .child(
                         row()
                             .gap_2()
@@ -483,8 +558,12 @@ impl gpui::Render for StatusView {
                             ActionAvailability::Ready
                         },
                         cx.listener(move |v, _, _, cx| {
-                            v.pending_power = Some(action);
-                            cx.notify();
+                            if !action.requires_confirmation() {
+                                v.session_action(action, cx);
+                            } else {
+                                v.pending_power = Some(action);
+                                cx.notify();
+                            }
                         }),
                     ));
                 }
@@ -507,8 +586,17 @@ impl gpui::Render for StatusView {
                 );
             }
             root = root.child(power);
+        } else if self.section == StatusSection::Session {
+            root = root.child(
+                card()
+                    .p_2()
+                    .child("Session controls are available in a native session."),
+            );
         }
-        let content = root.when(!s.notice.is_empty(), |d| d.child(s.notice));
+        let content = root.when(
+            self.section.includes(StatusSection::Sound) && !s.notice.is_empty(),
+            |d| d.child(s.notice),
+        );
         super::popover::reveal(content, self.panel_origin, true)
     }
 }
@@ -516,12 +604,17 @@ impl gpui::Render for StatusView {
 pub(super) struct StatusSurface {
     handle: Option<WindowHandle<StatusView>>,
     opening: bool,
+    active: Option<StatusSection>,
 }
 impl StatusSurface {
+    pub(super) fn is_section_open(&self, section: StatusSection) -> bool {
+        self.active == Some(section)
+    }
     pub(super) fn is_open(&self) -> bool {
         self.handle.is_some() || self.opening
     }
     pub(super) fn close(&mut self, cx: &mut Context<super::panel::Panel>) {
+        self.active = None;
         if let Some(h) = self.handle.take() {
             let _ = h.update(cx, |_, w, _| w.remove_window());
         }
@@ -531,6 +624,8 @@ impl StatusSurface {
             && h.update(cx, |_, _, cx| cx.notify()).is_ok()
         {
             self.handle = Some(h);
+        } else if !self.opening {
+            self.active = None;
         }
     }
     pub(super) fn open(
@@ -541,28 +636,60 @@ impl StatusSurface {
         origin: Origin,
         cx: &mut Context<super::panel::Panel>,
     ) {
+        self.open_section(
+            StatusSection::Combined,
+            service,
+            notifications,
+            control,
+            origin,
+            cx,
+        );
+    }
+    pub(super) fn open_section(
+        &mut self,
+        section: StatusSection,
+        service: &Handle,
+        notifications: Option<NoticeHandle>,
+        control: Option<crate::shell_control::ShellControl>,
+        origin: Origin,
+        cx: &mut Context<super::panel::Panel>,
+    ) {
         if self.opening {
             return;
         }
+        let was = self.active.take();
         if let Some(h) = self.handle.take()
             && h.update(cx, |_, w, _| w.remove_window()).is_ok()
+            && was == Some(section)
         {
             return;
         }
-        let height = if notifications.is_some() { 260. } else { 220. }
-            + if control
-                .as_ref()
-                .is_some_and(|c| c.snapshot().native_session)
-            {
-                130.
-            } else {
-                0.
-            };
-        let options = origin.options("org.babydragon.status", 420., height);
+        let (width, height) = match section {
+            StatusSection::Combined => (
+                420.,
+                if notifications.is_some() { 260. } else { 220. }
+                    + if control
+                        .as_ref()
+                        .is_some_and(|c| c.snapshot().native_session)
+                    {
+                        130.
+                    } else {
+                        0.
+                    },
+            ),
+            StatusSection::Sound => (360., 124.),
+            StatusSection::Network => (300., 178.),
+            StatusSection::Session => (340., 208.),
+        };
+        let options = origin.options("org.babydragon.status", width, height);
+        let panel = cx.entity().downgrade();
+        self.active = Some(section);
         let service = service.clone();
         self.opening = true;
         let opening = cx.open_window(options, move |_, cx| {
             cx.new(|_| StatusView {
+                section,
+                panel: Some(panel),
                 service,
                 notifications,
                 panel_origin: Some(origin.bottom),
@@ -579,7 +706,13 @@ impl StatusSurface {
             let _ = weak.update(cx, |panel, cx| {
                 panel.status_surface.opening = false;
                 if let Ok(h) = result {
-                    panel.status_surface.handle = Some(h);
+                    if panel.status_surface.active == Some(section) {
+                        panel.status_surface.handle = Some(h);
+                    } else {
+                        let _ = h.update(cx, |_, w, _| w.remove_window());
+                    }
+                } else {
+                    panel.status_surface.active = None;
                 }
                 cx.notify();
             });

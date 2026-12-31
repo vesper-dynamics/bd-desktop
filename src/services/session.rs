@@ -13,6 +13,9 @@ impl SessionAction {
             Self::Shutdown => "Shut down",
         }
     }
+    pub(crate) fn requires_confirmation(self) -> bool {
+        self != Self::Logout
+    }
     fn logind_methods(self) -> Option<(&'static str, &'static str)> {
         match self {
             Self::Logout => None,
@@ -80,6 +83,12 @@ mod session_tests {
         fn reboot(&self, _interactive: bool) {
             panic!("unpermitted reboot");
         }
+    }
+    #[test]
+    fn logout_is_direct_but_machine_power_actions_require_confirmation() {
+        assert!(!SessionAction::Logout.requires_confirmation());
+        assert!(SessionAction::Restart.requires_confirmation());
+        assert!(SessionAction::Shutdown.requires_confirmation());
     }
     #[test]
     fn private_power_backend_honors_permission_and_exact_action() {

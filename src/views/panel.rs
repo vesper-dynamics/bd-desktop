@@ -574,8 +574,16 @@ impl Panel {
     }
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.open_settings_page(None, cx);
+    }
+
+    pub(super) fn open_connectivity_settings(&mut self, cx: &mut Context<Self>) {
+        self.open_settings_page(Some("Connectivity"), cx);
+    }
+
+    fn open_settings_page(&mut self, page: Option<&'static str>, cx: &mut Context<Self>) {
         self.close_other_popovers(None, cx);
-        let spec = self
+        let mut spec = self
             .catalog
             .applications
             .iter()
@@ -587,6 +595,18 @@ impl Panel {
                 args: Vec::new(),
                 cwd: None,
             });
+        if let Some(page) = page {
+            if let Some(index) = spec
+                .args
+                .iter()
+                .position(|arg| arg == "--page" || arg == "--fixture")
+                && let Some(value) = spec.args.get_mut(index + 1)
+            {
+                *value = page.into();
+            } else {
+                spec.args.extend(["--page".into(), page.into()]);
+            }
+        }
         if let Err(error) = self.launch_settings(&spec) {
             eprintln!("Could not open Settings: {error}");
         }
