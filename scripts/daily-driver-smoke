@@ -145,7 +145,11 @@ Categories=System;Settings;
 Exec=foot -a org.babydragon.settings -T "Control Center" /usr/bin/sleep 60
 ENTRY
 if [[ "$mode" == --split* ]]; then
-    sed -i "s|^Exec=.*|Exec=\"$target/debug/bd-settings\" --fixture appearance|" "$tmp/data/applications/org.babydragon.settings.desktop"
+    # Settings that can be told to fail as a panel, but not as a window.
+    printf '#!/bin/sh\n[ -e "$HOME/no-panel" ] && case "$*" in *--panel*) exit 2;; esac\nexec "%s" "$@"\n' \
+        "$target/debug/bd-settings" >"$tmp/bin/fixture-settings"
+    chmod 755 "$tmp/bin/fixture-settings"
+    sed -i "s|^Exec=.*|Exec=\"$tmp/bin/fixture-settings\" --fixture appearance|" "$tmp/data/applications/org.babydragon.settings.desktop"
 fi
 cat >"$tmp/data/applications/org.babydragon.calc.desktop" <<'ENTRY'
 [Desktop Entry]

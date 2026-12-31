@@ -550,6 +550,7 @@ dependencies = [
  "bd-gui",
  "bd-search",
  "bd-theme",
+ "futures-channel",
  "gpui",
  "gpui_platform",
  "image",

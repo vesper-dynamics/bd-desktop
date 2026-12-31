@@ -23,6 +23,7 @@ A stable profile is separate from activity history. Cooperating services provide
 - `views/task_menu`: metadata-only hover tooltips (`TaskTooltip`) and anchored right-click context menu / grouped window picker (`TaskMenu`) routing focus, minimize, close, workspace moves, pin/unpin, and reorder actions cleanly.
 - Auto-hide: optional `Layout::auto_hide` releases the 44 px exclusive zone, collapses the layer-shell panel to a 3 px screen-edge sensor when inactive or when `ControlSnapshot::fullscreen_active` is true, and reveals on compositor-reported `pointer_on_panel` edge hover or any open popover.
 - Start menu (`state` + `views/launcher`): pure category classification (`Pinned`, `System`, `Development`, `Graphics`, `Media`, `Network`, `Office`, `Utilities`), field-aware `bd-search` ranking, and Home/End/PageUp/PageDown/arrow keyboard navigation without implicit execution.
+- Growing Settings: `settings_panel` is the whole contract. Quick settings starts `bd-settings --panel` with its own rectangle; that process draws the growing surface, so a Settings crash cannot reach the shell. Short messages over stdin/stdout hand quick settings over and back, and closing stdin ends the panel. If the panel cannot start, Settings opens as a window.
 - Notifications & quick settings: session-only unread tracking, per-app grouping, group/all dismissal, Do Not Disturb toast suppression, and cohesive quick settings exposing only actions backed by real opt-in services.
 
 ## Passive appearance and feedback

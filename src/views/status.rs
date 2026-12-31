@@ -25,7 +25,11 @@ pub(super) struct StatusView {
     panel: Option<WeakEntity<super::panel::Panel>>,
     service: Handle,
     notifications: Option<NoticeHandle>,
-    panel_origin: Option<bool>,
+    origin: Option<Origin>,
+    /// Took over from the shrunken Settings panel, so it is already in place.
+    settled: bool,
+    /// Held from the start in the shell, so Escape closes the popover.
+    focus: Option<gpui::FocusHandle>,
     control: Option<crate::shell_control::ShellControl>,
     pending_power: Option<SessionAction>,
     power_busy: bool,
@@ -37,7 +41,9 @@ impl StatusView {
             panel: None,
             service: Handle::fixture(),
             notifications: None,
-            panel_origin: None,
+            origin: None,
+            settled: false,
+            focus: None,
             control: None,
             pending_power: None,
             power_busy: false,
@@ -62,6 +68,14 @@ impl StatusView {
     }
 }
 impl StatusView {
+    /// Become full Settings, starting from exactly this popover.
+    fn grow(&self, page: &'static str, w: &Window, cx: &mut Context<Self>) {
+        if let (Some(panel), Some(origin)) = (&self.panel, self.origin) {
+            let size = w.viewport_size();
+            let size = (f32::from(size.width), f32::from(size.height));
+            let _ = panel.update(cx, |p, cx| p.grow_settings(page, origin, size, cx));
+        }
+    }
     fn session_action(&mut self, action: SessionAction, cx: &mut Context<Self>) {
         let Some(control) = self.control.as_ref().filter(|c| {
             let s = c.snapshot();
@@ -113,10 +127,11 @@ impl gpui::Render for StatusView {
 
         let mut root = keyboard_group(col())
             .id("quick-settings-content")
+            .when_some(self.focus.as_ref(), |d, focus| d.track_focus(focus))
             .size_full()
             .p_3()
             .gap_2()
-            .when(self.panel_origin.is_none(), |d| d.bg(bd_gui::canvas_bg()))
+            .when(self.origin.is_none(), |d| d.bg(bd_gui::canvas_bg()))
             .text_color(color(Role::Body))
             .child(
                 row()
@@ -154,13 +169,7 @@ impl gpui::Render for StatusView {
                                 .focus_visible(|d| d.border_2().border_color(color(Role::Accent)))
                                 .cursor_pointer()
                                 .hover(|d| d.bg(color(Role::Hover)))
-                                .on_click(cx.listener(|v, _, w, cx| {
-                                    if let Some(panel) = v.panel.clone() {
-                                        w.remove_window();
-                                        let _ = panel
-                                            .update(cx, |p, cx| p.open_connectivity_settings(cx));
-                                    }
-                                }))
+                                .on_click(cx.listener(|v, _, w, cx| v.grow("Connectivity", w, cx)))
                         }),
                 )
                 .child(
@@ -255,7 +264,18 @@ impl gpui::Render for StatusView {
                                 .text_right()
                                 .text_size(px(12.))
                                 .child(format!("{}%", audio.volume)),
-                        ),
+                        )
+                        .when(self.panel.is_some(), |d| {
+                            d.child(
+                                bd_gui::icon_button(
+                                    "sound-settings",
+                                    Icon::ChevronRight,
+                                    "Sound settings",
+                                    false,
+                                )
+                                .on_click(cx.listener(|v, _, w, cx| v.grow("Audio", w, cx))),
+                            )
+                        }),
                 )
                 .when(!enabled, |d| {
                     d.child(
@@ -395,8 +415,25 @@ impl gpui::Render for StatusView {
             }
             root = root.child(power);
         }
+        if self.panel.is_some() {
+            root = root.child(
+                bd_gui::list_row("all-settings", false)
+                    .aria_label("All settings")
+                    .child(
+                        row()
+                            .child(icon_view(Icon::Settings, 15., Role::Accent))
+                            .child(div().flex_1().text_size(px(13.)).child("All settings"))
+                            .child(icon_view(Icon::ChevronRight, 18., Role::Muted)),
+                    )
+                    .on_click(cx.listener(|v, _, w, cx| v.grow("Appearance", w, cx))),
+            );
+        }
         let content = root.when(!s.notice.is_empty(), |d| d.child(s.notice));
-        super::popover::reveal(content, self.panel_origin, true)
+        if self.settled {
+            super::popover::settled(content)
+        } else {
+            super::popover::reveal(content, self.origin.map(|o| o.bottom), true)
+        }
     }
 }
 #[derive(Default)]
@@ -408,6 +445,9 @@ pub(super) struct StatusSurface {
 impl StatusSurface {
     pub(super) fn is_trigger_open(&self, section: StatusTrigger) -> bool {
         self.active == Some(section)
+    }
+    pub(super) fn section(&self) -> StatusTrigger {
+        self.active.unwrap_or(StatusTrigger::Combined)
     }
     pub(super) fn is_open(&self) -> bool {
         self.handle.is_some() || self.opening
@@ -470,7 +510,36 @@ impl StatusSurface {
                 return;
             }
         }
-        let height = if notifications.is_some() { 260. } else { 220. }
+        self.show(section, service, notifications, control, origin, false, cx);
+    }
+    /// Take over, in place, from the Settings panel that shrank back.
+    pub(super) fn reopen(
+        &mut self,
+        section: StatusTrigger,
+        service: Option<Handle>,
+        notifications: Option<NoticeHandle>,
+        control: Option<crate::shell_control::ShellControl>,
+        origin: Origin,
+        cx: &mut Context<super::panel::Panel>,
+    ) {
+        if let Some(service) = service
+            && !self.is_open()
+        {
+            self.show(section, &service, notifications, control, origin, true, cx);
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn show(
+        &mut self,
+        section: StatusTrigger,
+        service: &Handle,
+        notifications: Option<NoticeHandle>,
+        control: Option<crate::shell_control::ShellControl>,
+        origin: Origin,
+        settled: bool,
+        cx: &mut Context<super::panel::Panel>,
+    ) {
+        let height = if notifications.is_some() { 280. } else { 240. }
             + if control
                 .as_ref()
                 .is_some_and(|c| c.snapshot().native_session)
@@ -479,17 +548,22 @@ impl StatusSurface {
             } else {
                 0.
             };
-        let options = origin.options("org.babydragon.status", 420., height);
+        let mut options = origin.options("org.babydragon.status", 420., height);
+        crate::settings_panel::take_keyboard(&mut options);
         let panel = cx.entity().downgrade();
         self.active = Some(section);
         let service = service.clone();
         self.opening = true;
-        let opening = cx.open_window(options, move |_, cx| {
+        let opening = cx.open_window(options, move |w, cx| {
+            let focus = cx.focus_handle();
+            w.focus(&focus, cx);
             cx.new(|_| StatusView {
                 panel: Some(panel),
                 service,
                 notifications,
-                panel_origin: Some(origin.bottom),
+                origin: Some(origin),
+                settled,
+                focus: Some(focus),
                 control,
                 pending_power: None,
                 power_busy: false,
@@ -502,6 +576,15 @@ impl StatusSurface {
                 panel.status_surface.opening = false;
                 if let Ok(h) = result {
                     if panel.status_surface.active == Some(section) {
+                        if settled {
+                            // Settings leaves once quick settings has faded in and
+                            // the panel beneath has finished shrinking.
+                            cx.spawn(async move |weak, cx| {
+                                cx.background_executor().timer(bd_gui::motion::MORPH).await;
+                                let _ = weak.update(cx, |p, _| p.close_settings_panel());
+                            })
+                            .detach();
+                        }
                         panel.status_surface.handle = Some(h);
                     } else {
                         let _ = h.update(cx, |_, w, _| w.remove_window());

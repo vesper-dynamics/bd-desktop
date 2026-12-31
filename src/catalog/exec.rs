@@ -1,7 +1,7 @@
 //! Parse Desktop Entry Exec arguments without adding a shell or interpreting operators.
 use std::{
     path::Path,
-    process::Command,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -40,6 +40,27 @@ impl LaunchSpec {
 
     /// Launch and retain a lightweight lifetime marker, including before a window maps.
     pub(crate) fn launch_tracked(&self) -> std::io::Result<(u32, Arc<AtomicBool>)> {
+        Ok(track(self.command().spawn()?))
+    }
+
+    /// As [`Self::launch_tracked`], keeping both ends of a conversation.
+    pub(crate) fn launch_connected(
+        &self,
+    ) -> std::io::Result<((u32, Arc<AtomicBool>), ChildStdin, ChildStdout)> {
+        let mut child = self
+            .command()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let (input, output) = (child.stdin.take(), child.stdout.take());
+        Ok((
+            track(child),
+            input.expect("piped input"),
+            output.expect("piped output"),
+        ))
+    }
+
+    fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command
             .args(&self.args)
@@ -49,16 +70,19 @@ impl LaunchSpec {
         if let Some(cwd) = &self.cwd {
             command.current_dir(cwd);
         }
-        let mut child = command.spawn()?;
-        let pid = child.id();
-        let running = Arc::new(AtomicBool::new(true));
-        let marker = running.clone();
-        std::thread::spawn(move || {
-            let _ = child.wait();
-            marker.store(false, Ordering::Release);
-        });
-        Ok((pid, running))
+        command
     }
+}
+
+fn track(mut child: Child) -> (u32, Arc<AtomicBool>) {
+    let pid = child.id();
+    let running = Arc::new(AtomicBool::new(true));
+    let marker = running.clone();
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        marker.store(false, Ordering::Release);
+    });
+    (pid, running)
 }
 
 pub(super) fn parse_exec(

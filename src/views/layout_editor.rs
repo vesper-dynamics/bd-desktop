@@ -31,6 +31,10 @@ pub struct LayoutView {
     notice: String,
 }
 impl LayoutView {
+    /// Whether the draft differs from the saved layout.
+    pub fn unsaved(&self) -> bool {
+        self.saved != self.draft
+    }
     /// Read the saved taskbar layout, or construct a read-only synthetic page.
     pub fn new(fixture: bool, cx: &mut Context<Self>) -> Self {
         let defaults = Layout::defaults(true, true);
@@ -390,7 +394,7 @@ impl LayoutView {
 }
 impl gpui::Render for LayoutView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dirty = self.saved != self.draft;
+        let dirty = self.unsaved();
         keyboard_group(col())
             .size_full()
             .gap_3()

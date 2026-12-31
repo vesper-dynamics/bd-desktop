@@ -1,10 +1,7 @@
 //! Panel-origin geometry and restrained, one-shot presentation.
 //! All sizes and anchor offsets are logical pixels on the panel's output.
-use bd_gui::{DesktopRole, DesktopSurface, LogicalSize, Role, color};
-use gpui::{
-    Animation, AnimationExt, App, IntoElement, Styled, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowKind, div, layer_shell::Anchor, prelude::*, px, size,
-};
+use bd_gui::{Role, color};
+use gpui::{Animation, AnimationExt, App, IntoElement, Styled, Window, div, prelude::*, px};
 
 const GAP: f32 = 4.;
 const INSET: f32 = 8.;
@@ -87,29 +84,20 @@ impl Origin {
 
     pub fn options(self, id: &str, width: f32, height: f32) -> gpui::WindowOptions {
         let (w, h, left, margin) = self.geometry(width, height);
-        let mut options =
-            DesktopSurface::new(id, DesktopRole::Launcher(LogicalSize::new(w, h).unwrap()))
-                .unwrap()
-                .options(None)
-                .unwrap();
-        if let Some(WindowBounds::Windowed(bounds)) = &mut options.window_bounds {
-            bounds.size = size(px(w), px(h));
+        crate::settings_panel::layer_options(id, self.bottom, left, margin, w, h)
+    }
+    /// Full Settings around quick settings of this size, sharing its edges.
+    pub fn grown(self, (width, height): (f32, f32)) -> crate::settings_panel::PanelRequest {
+        let (from_w, from_h, from_left, margin) = self.geometry(width, height);
+        let (w, h, left, _) = self.geometry(1120., 720.);
+        crate::settings_panel::PanelRequest {
+            bottom: self.bottom,
+            left,
+            margin,
+            width: w,
+            height: h,
+            from: (from_left - left, from_w, from_h),
         }
-        if let WindowKind::LayerShell(layer) = &mut options.kind {
-            layer.anchor = Anchor::LEFT
-                | if self.bottom {
-                    Anchor::BOTTOM
-                } else {
-                    Anchor::TOP
-                };
-            layer.margin = Some(if self.bottom {
-                (px(0.), px(0.), px(margin), px(left))
-            } else {
-                (px(margin), px(0.), px(0.), px(left))
-            });
-        }
-        options.window_background = WindowBackgroundAppearance::Transparent;
-        options
     }
 }
 
@@ -123,43 +111,57 @@ pub(super) fn reveal(
     let Some(bottom) = bottom else {
         return content.into_any_element();
     };
-    div()
-        .size_full()
-        .overflow_hidden()
-        .when(dismiss, |d| {
-            d.on_key_down(|event, window, cx| {
-                if event.keystroke.key == "escape" && !window.default_prevented() {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    window.remove_window();
-                }
-            })
-        })
-        .child(
-            div()
-                .relative()
-                .size_full()
-                .rounded(px(16.))
-                .bg(bd_gui::canvas_bg())
-                .overflow_hidden()
-                .border_1()
-                .border_color(color(Role::Border).opacity(0.75))
-                .child(content)
-                .with_animation(
-                    "panel-popover-enter",
-                    Animation::new(bd_gui::motion::ENTER).with_easing(gpui::ease_out_quint()),
-                    move |d, progress| {
-                        d.top(px(if bottom { 10. } else { -10. } * (1. - progress)))
-                            .opacity(progress)
-                    },
-                ),
-        )
+    closing(dismiss)
+        .child(surface(content).with_animation(
+            "panel-popover-enter",
+            Animation::new(bd_gui::motion::ENTER).with_easing(gpui::ease_out_quint()),
+            move |d, progress| {
+                d.top(px(if bottom { 10. } else { -10. } * (1. - progress)))
+                    .opacity(progress)
+            },
+        ))
         .into_any_element()
+}
+
+/// The same popover fading in where it is, over the shrinking Settings panel.
+pub(super) fn settled(content: impl IntoElement) -> gpui::AnyElement {
+    closing(true)
+        .child(surface(content).with_animation(
+            "panel-popover-settle",
+            Animation::new(bd_gui::motion::ENTER),
+            |d, progress| d.opacity(progress),
+        ))
+        .into_any_element()
+}
+
+fn surface(content: impl IntoElement) -> gpui::Div {
+    div()
+        .relative()
+        .size_full()
+        .rounded(px(16.))
+        .bg(bd_gui::canvas_bg())
+        .overflow_hidden()
+        .border_1()
+        .border_color(color(Role::Border).opacity(0.75))
+        .child(content)
+}
+
+fn closing(dismiss: bool) -> gpui::Div {
+    div().size_full().overflow_hidden().when(dismiss, |d| {
+        d.on_key_down(|event, window, cx| {
+            if event.keystroke.key == "escape" && !window.default_prevented() {
+                window.prevent_default();
+                cx.stop_propagation();
+                window.remove_window();
+            }
+        })
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{WindowKind, layer_shell::Anchor};
     #[test]
     fn edge_and_click_geometry_are_clamped() {
         let mut origin = Origin {
@@ -173,6 +175,17 @@ mod tests {
         assert_eq!(origin.geometry(540., 460.), (540., 460., 8., 4.));
         origin.x = 1240.;
         assert_eq!(origin.geometry(540., 460.), (540., 460., 732., 4.));
+        // Growing keeps quick settings exactly where it was, inside the panel.
+        for x in [60., 640., 1240.] {
+            origin.x = x;
+            let grown = origin.grown((420., 260.));
+            assert_eq!(grown.left + grown.from.0, origin.geometry(420., 260.).2);
+            assert_eq!(
+                crate::settings_panel::PanelRequest::parse(&grown.to_arg()),
+                Some(grown)
+            );
+        }
+        origin.x = 1240.;
         origin.bottom = true;
         origin.reserve = false;
         let options = origin.options("org.babydragon.test", 540., 460.);

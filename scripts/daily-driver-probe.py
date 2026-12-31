@@ -29,7 +29,8 @@ def wait(test, label, timeout=10):
         except (OSError, ValueError, KeyError):
             pass
         time.sleep(0.1)
-    raise AssertionError(f"Timed out waiting for: {label}")
+    shot("failed")
+    raise AssertionError(f"Timed out waiting for: {label}; {snapshot()}")
 
 
 def credentials():
@@ -255,12 +256,84 @@ if split:
     click(1135, 26)
     wait(lambda: snapshot()["mapped_layers"] == base + 1, "Wi-Fi popup")
     shot("split-wifi")
-    click(930, 135)
-    opened_wifi = wait(lambda: snapshot()["windows"], "Wi-Fi settings mapped")
-    assert len(opened_wifi) == 1, opened_wifi
+    # Quick settings grows into Settings on that page, and shrinks back.
+    def panel_running():
+        for path in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                argv = path.read_bytes().split(b"\0")
+            except OSError:
+                continue
+            if argv[0].endswith(b"/bd-settings") and b"--panel" in argv:
+                return True
+        return False
+    def layers(count, grown):
+        return snapshot()["mapped_layers"] == base + count and panel_running() == grown
+    def grow():
+        # Quick settings stays until Settings has covered it: two, then one.
+        started = time.monotonic()
+        click(930, 135)
+        wait(lambda: layers(2, True) or time.monotonic() - started > .8, "Settings appeared", 3)
+        wait(lambda: layers(1, True), "quick settings grew into Settings")
+        time.sleep(.8)
+        assert layers(1, True) and not snapshot()["windows"], "grown panel, not a window"
+    grow()
+    shot("split-grown")
+    key("escape")
+    wait(lambda: layers(1, False), "Settings shrank back to quick settings")
+    shot("split-shrunk")
+    key("escape")
+    wait(lambda: layers(0, False), "Escape closed quick settings")
+    click(1135, 26)
+    wait(lambda: layers(1, False), "quick settings before growing again")
+    grow()
+    click(60, 400)
+    wait(lambda: layers(0, False), "click elsewhere closed the panel")
+    time.sleep(1.2)
+    assert not snapshot()["windows"], "nothing unsaved, nothing to keep"
+    # The icon that opened it closes it too.
+    click(1135, 26)
+    wait(lambda: layers(1, False), "quick settings before the icon test")
+    grow()
+    click(1135, 26)
+    wait(lambda: layers(0, False), "the icon closed the panel")
+    time.sleep(1.2)
+    # The gear turns the panel into the ordinary window.
+    click(1135, 26)
+    wait(lambda: layers(1, False), "quick settings before the gear test")
+    grow()
+    click(1207, 26)
+    kept = wait(lambda: snapshot()["mapped_layers"] == base and snapshot()["windows"], "panel became a window")
+    assert len(kept) == 1, kept
     shot("split-connectivity-settings")
-    control({"kind": "close", "id": opened_wifi[0]["id"]})
-    wait(lambda: not snapshot()["windows"], "Wi-Fi settings closed")
+    control({"kind": "close", "id": kept[0]["id"]})
+    wait(lambda: not snapshot()["windows"], "Settings window closed")
+    time.sleep(1.2)
+    # Unsaved changes move to a window instead of being lost.
+    click(1135, 26)
+    wait(lambda: layers(1, False), "quick settings before the unsaved test")
+    grow()
+    click(224, 173)
+    click(544, 355)
+    key("escape")
+    time.sleep(.8)
+    assert layers(1, True), "Escape must warn before discarding changes"
+    shot("split-grown-taskbar")
+    click(60, 400)
+    kept = wait(lambda: snapshot()["mapped_layers"] == base and snapshot()["windows"], "unsaved changes moved to a window")
+    shot("split-unsaved-window")
+    control({"kind": "close", "id": kept[0]["id"]})
+    wait(lambda: not snapshot()["windows"], "unsaved window closed")
+    time.sleep(1.2)
+    # A panel that cannot start still opens Settings.
+    (root / "home/no-panel").touch()
+    click(1135, 26)
+    wait(lambda: layers(1, False), "quick settings before the failure test")
+    click(930, 135)
+    fallback = wait(lambda: snapshot()["mapped_layers"] == base and snapshot()["windows"], "ordinary Settings after a failed panel")
+    (root / "home/no-panel").unlink()
+    control({"kind": "close", "id": fallback[0]["id"]})
+    wait(lambda: not snapshot()["windows"], "fallback Settings closed")
+    print("PASS quick settings grows, shrinks, dismisses, becomes a window and survives failure", flush=True)
     time.sleep(.4)
     click(1135, 26)
     wait(lambda: snapshot()["mapped_layers"] == base + 1, "Wi-Fi popup reopened")

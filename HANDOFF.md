@@ -282,3 +282,12 @@ leave/dodge, re-entry, distinct context versus clicked picker, Escape focus
 return, each real window's typed bytes, two confirmed closes with remaining
 row retained, and final dismissal. Desktop strict checks passed (61 unit and
 7 integration). No physical session, packages, or runtime overlay changed.
+
+## 2026-12-31 · Quick settings grows into Settings
+
+Network, the sound arrow and "All settings" grow the popover into Settings on
+that page; Escape or Back shrinks it. See "Growing Settings" in
+docs/architecture.md. Quick settings now holds the keyboard while open, so
+Escape closes it. `daily-driver-smoke --split` covers growing, shrinking,
+dismissal, unsaved changes, becoming a window and a panel that fails to start.
+Not tried on a physical display. Next: a visible button to detach the panel.

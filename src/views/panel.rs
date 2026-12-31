@@ -590,6 +590,7 @@ impl Panel {
         }
         if keep != Some(PopoverSlot::Status) {
             self.status_surface.close(cx);
+            self.settings_launch.end_panel();
         }
         if keep != Some(PopoverSlot::Notifications) {
             self.notification_surfaces.close_history(cx);
@@ -615,12 +616,93 @@ impl Panel {
         self.open_settings_page(None, cx);
     }
 
-    pub(super) fn open_connectivity_settings(&mut self, cx: &mut Context<Self>) {
-        self.open_settings_page(Some("Connectivity"), cx);
+    /// Grow quick settings, `size` large at `origin`, into full Settings.
+    /// It stays open underneath until Settings has drawn over it.
+    pub(super) fn grow_settings(
+        &mut self,
+        page: &'static str,
+        origin: Origin,
+        size: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        use crate::settings_panel::{BACK, READY};
+        if self.settings_launch.has_panel() {
+            return;
+        }
+        let section = self.status_surface.section();
+        let mut spec = self.settings_spec(Some(page));
+        spec.args
+            .extend(["--panel".into(), origin.grown(size).to_arg()]);
+        let tasks = self.task_snapshot();
+        let mut messages = match self.settings_launch.grow(&spec, &tasks) {
+            Ok(Some(messages)) => messages,
+            Ok(None) => return self.open_settings_page(Some(page), cx),
+            Err(error) => {
+                eprintln!("Could not grow Settings: {error}");
+                return self.open_settings_page(Some(page), cx);
+            }
+        };
+        cx.spawn(async move |weak, cx| {
+            let mut shown = false;
+            while let Ok(message) = messages.recv().await {
+                let more = weak.update(cx, |panel, cx| match message.as_str() {
+                    READY => {
+                        shown = true;
+                        panel.status_surface.refresh(cx);
+                        // Dismissed while Settings was starting: stay closed.
+                        if !panel.status_surface.is_open() {
+                            panel.settings_launch.end_panel();
+                        }
+                        panel.status_surface.close(cx);
+                        cx.notify();
+                        true
+                    }
+                    BACK => {
+                        panel.status_surface.reopen(
+                            section,
+                            panel.services.clone(),
+                            panel.notifications.clone(),
+                            panel.control.clone(),
+                            origin,
+                            cx,
+                        );
+                        true
+                    }
+                    _ => false,
+                });
+                if !matches!(more, Ok(true)) {
+                    break;
+                }
+            }
+            let _ = weak.update(cx, |panel, cx| {
+                // Settings that cannot show a panel still opens, as a window.
+                let failed = panel.settings_launch.end_panel() && !shown;
+                if failed && panel.status_surface.is_open() {
+                    panel.settings_launch.forget();
+                    panel.open_settings_page(Some(page), cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    /// Quick settings' own icons close the grown panel, like the popover.
+    pub(super) fn close_settings_panel(&mut self) -> bool {
+        self.settings_launch.end_panel() && !self.status_surface.is_open()
     }
 
     fn open_settings_page(&mut self, page: Option<&'static str>, cx: &mut Context<Self>) {
+        if self.settings_launch.panel_to_window(self.control.as_ref()) {
+            return;
+        }
         self.close_other_popovers(None, cx);
+        let spec = self.settings_spec(page);
+        if let Err(error) = self.launch_settings(&spec) {
+            eprintln!("Could not open Settings: {error}");
+        }
+    }
+
+    fn settings_spec(&self, page: Option<&'static str>) -> LaunchSpec {
         let mut spec = self
             .catalog
             .applications
@@ -645,9 +727,7 @@ impl Panel {
                 spec.args.extend(["--page".into(), page.into()]);
             }
         }
-        if let Err(error) = self.launch_settings(&spec) {
-            eprintln!("Could not open Settings: {error}");
-        }
+        spec
     }
 
     pub(super) fn launch_app(&mut self, id: &str, spec: &LaunchSpec) -> std::io::Result<()> {
@@ -661,13 +741,15 @@ impl Panel {
         Ok(())
     }
     pub(super) fn launch_settings(&mut self, spec: &LaunchSpec) -> std::io::Result<()> {
-        let tasks = self
-            .tasks
-            .as_ref()
-            .map(|t| t.snapshot())
-            .unwrap_or_default();
+        let tasks = self.task_snapshot();
         self.settings_launch
             .open(spec, &tasks, self.control.as_ref())
+    }
+    fn task_snapshot(&self) -> crate::live_tasks::TaskSnapshot {
+        self.tasks
+            .as_ref()
+            .map(|t| t.snapshot())
+            .unwrap_or_default()
     }
 
     fn toggle_launcher(&mut self, origin: Origin, cx: &mut Context<Self>) {
@@ -1288,6 +1370,9 @@ impl Panel {
                     .on_click(cx.listener(move |p, e, w, cx| {
                         let origin = p.menu_origin(e, w, cx);
                         let notifications = p.notifications.clone();
+                        if p.close_settings_panel() {
+                            return;
+                        }
                         p.close_other_popovers(Some(PopoverSlot::Status), cx);
                         p.status_surface.open(
                             &service,
@@ -1306,6 +1391,9 @@ impl Panel {
                             .on_click(cx.listener(move |p, e, w, cx| {
                                 let origin = p.menu_origin(e, w, cx);
                                 let notifications = p.notifications.clone();
+                                if p.close_settings_panel() {
+                                    return;
+                                }
                                 p.close_other_popovers(Some(PopoverSlot::Status), cx);
                                 p.status_surface.open(
                                     &service,

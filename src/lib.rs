@@ -8,6 +8,7 @@ pub mod live_tasks;
 pub mod notifications;
 mod panel_layout;
 mod services;
+pub mod settings_panel;
 pub mod shell_control;
 pub mod state;
 mod taskbar;

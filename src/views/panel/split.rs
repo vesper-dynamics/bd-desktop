@@ -395,6 +395,9 @@ impl Panel {
                     icon_button(id, icon, hint, self.status_surface.is_trigger_open(section))
                         .on_click(cx.listener(move |p, e, w, cx| {
                             let origin = p.menu_origin(e, w, cx);
+                            if p.close_settings_panel() {
+                                return;
+                            }
                             p.close_other_popovers(Some(PopoverSlot::Status), cx);
                             p.status_surface.open_for(
                                 section,
