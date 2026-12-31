@@ -89,10 +89,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     q.roundtrip(&mut state)?;
     match command.as_str() {
         "overview" | "tiling" | "escape" | "tab" | "backtab" | "enter" | "terminal"
-        | "launcher" => {
+        | "launcher" | "close" => {
             let keys: &[u32] = match command.as_str() {
                 "overview" => &[125, 42, 17],
                 "launcher" => &[125, 57],
+                "close" => &[56, 62],
                 "tiling" => &[125, 42, 20],
                 "escape" => &[1],
                 "tab" => &[15],
