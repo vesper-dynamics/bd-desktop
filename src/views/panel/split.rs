@@ -636,7 +636,7 @@ impl Panel {
 
 fn split_top_options(reserve: bool) -> Option<gpui::WindowOptions> {
     let mut options = DesktopSurface::new(
-        "org.babydragon.information",
+        "org.babydragon.split-information",
         DesktopRole::Panel {
             edge: Edge::Top,
             thickness: 40.,

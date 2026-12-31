@@ -495,7 +495,7 @@ impl gpui::Render for LayoutView {
                                     },
                                     ActionAvailability::Ready,
                                     cx.listener(move |v, _, _, cx| {
-                                        v.draft.presentation = style;
+                                        v.draft.select_presentation(style);
                                         cx.notify()
                                     }),
                                 ))
@@ -514,32 +514,47 @@ impl gpui::Render for LayoutView {
                     )
                     .child(action_button(
                         "reserve",
-                        "Reserve edge",
-                        if self.draft.reserve && !self.draft.auto_hide {
+                        if self.draft.presentation == Presentation::Split {
+                            "Dodge windows"
+                        } else {
+                            "Reserve edge"
+                        },
+                        if (self.draft.presentation == Presentation::Split && !self.draft.reserve)
+                            || (self.draft.presentation != Presentation::Split
+                                && self.draft.reserve
+                                && !self.draft.auto_hide)
+                        {
                             ButtonVariant::Primary
                         } else {
                             ButtonVariant::Secondary
                         },
-                        Self::ready(!self.draft.auto_hide),
+                        Self::ready(
+                            self.draft.presentation == Presentation::Split || !self.draft.auto_hide,
+                        ),
                         cx.listener(|v, _, _, cx| {
                             v.draft.reserve = !v.draft.reserve;
+                            if v.draft.presentation == Presentation::Split {
+                                v.draft.auto_hide = false;
+                            }
                             cx.notify()
                         }),
                     ))
-                    .child(action_button(
-                        "auto-hide",
-                        "Auto-hide",
-                        if self.draft.auto_hide {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Secondary
-                        },
-                        ActionAvailability::Ready,
-                        cx.listener(|v, _, _, cx| {
-                            v.draft.auto_hide = !v.draft.auto_hide;
-                            cx.notify()
-                        }),
-                    ))
+                    .when(self.draft.presentation != Presentation::Split, |r| {
+                        r.child(action_button(
+                            "auto-hide",
+                            "Auto-hide",
+                            if self.draft.auto_hide {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Secondary
+                            },
+                            ActionAvailability::Ready,
+                            cx.listener(|v, _, _, cx| {
+                                v.draft.auto_hide = !v.draft.auto_hide;
+                                cx.notify()
+                            }),
+                        ))
+                    })
                     .when(
                         !matches!(
                             self.draft.presentation,
@@ -567,7 +582,11 @@ impl gpui::Render for LayoutView {
                             div()
                                 .text_size(px(12.))
                                 .text_color(color(Role::Muted))
-                                .child("Top islands · bottom dock"),
+                                .child(if self.draft.reserve {
+                                    "Reserved edges"
+                                } else {
+                                    "Reveals at screen edge"
+                                }),
                         )
                     })
                     .when(self.draft.presentation == Presentation::Islands, |r| {

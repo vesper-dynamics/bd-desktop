@@ -246,3 +246,12 @@ palette screenshots matched, immediate Files search worked, each entry
 point closed the other's palette, Escape restored the original terminal,
 and subsequent typed bytes reached that terminal. No physical display,
 host credentials, package, or runtime overlay were modified.
+
+## 2026-12-31 · Split defaults to dodge
+Selecting Split from another presentation (including a per-launch override
+of a saved legacy layout) defaults both islands and dock to nonreserving;
+existing explicitly saved Split reservation and explicit --reserve remain
+available. The Settings behavior button is Dodge windows; legacy styles
+retain their existing Reserve edge and Auto-hide controls. Dedicated
+split-dock and split-information namespaces allow the compositor to apply
+overlap-sensitive visibility only to nonreserving Split anchors.

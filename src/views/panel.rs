@@ -1520,7 +1520,11 @@ fn panel_options(
     };
     let effective_reserve = reserve && !layout.auto_hide && !hidden;
     let mut options = DesktopSurface::new(
-        "org.babydragon.panel",
+        if layout.presentation == Presentation::Split {
+            "org.babydragon.split-dock"
+        } else {
+            "org.babydragon.panel"
+        },
         DesktopRole::Panel {
             edge: if layout.presentation == Presentation::Split || layout.edge.bottom() {
                 Edge::Bottom
@@ -1717,7 +1721,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
             (loaded.layout, loaded.review)
         });
     if split {
-        layout.presentation = Presentation::Split;
+        layout.select_presentation(Presentation::Split);
     }
     if let Some(bottom) = edge_override {
         layout.edge = if bottom {

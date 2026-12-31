@@ -128,6 +128,15 @@ pub(crate) struct Layout {
     pub rounded: bool,
 }
 impl Layout {
+    /// Split starts in overlay/dodge mode; explicitly saved Split choices
+    /// are preserved when reopening the same presentation.
+    pub fn select_presentation(&mut self, presentation: Presentation) {
+        if presentation == Presentation::Split && self.presentation != Presentation::Split {
+            self.reserve = false;
+            self.auto_hide = false;
+        }
+        self.presentation = presentation;
+    }
     pub fn defaults(bottom: bool, reserve: bool) -> Self {
         Self {
             version: 1,
@@ -217,6 +226,17 @@ fn reorder<T>(items: &mut [T], index: usize, forward: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selecting_split_defaults_to_dodge_without_overwriting_existing_choice() {
+        let mut layout = Layout::defaults(true, true);
+        layout.auto_hide = true;
+        layout.select_presentation(Presentation::Split);
+        assert!(!layout.reserve);
+        assert!(!layout.auto_hide);
+        layout.reserve = true;
+        layout.select_presentation(Presentation::Split);
+        assert!(layout.reserve);
+    }
     #[test]
     fn default_taskbar_is_quiet_and_extra_workspaces_are_explicit() {
         let mut layout = Layout::defaults(true, true);
