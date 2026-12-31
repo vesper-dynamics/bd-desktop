@@ -290,4 +290,5 @@ that page; Escape or Back shrinks it. See "Growing Settings" in
 docs/architecture.md. Quick settings now holds the keyboard while open, so
 Escape closes it. `daily-driver-smoke --split` covers growing, shrinking,
 dismissal, unsaved changes, becoming a window and a panel that fails to start.
-Not tried on a physical display. Next: a visible button to detach the panel.
+The panel's detach button, or dragging its header, makes it a window; the same
+test checks where it lands. Not tried on a physical display.

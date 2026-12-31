@@ -308,6 +308,34 @@ if split:
     control({"kind": "close", "id": kept[0]["id"]})
     wait(lambda: not snapshot()["windows"], "Settings window closed")
     time.sleep(1.2)
+    # The detach button and dragging the header both leave a window: in the
+    # panel's place, or wherever the header was dropped.
+    def detached(label):
+        def ready():
+            now = snapshot()
+            return now["mapped_layers"] == base and now["windows"] and now["windows"][0]["active"] and now["windows"][0].get("committed_geometry")
+        place = wait(ready, label)
+        now = snapshot()["windows"]
+        assert len(now) == 1, now
+        return now[0]["id"], (place["x"], place["y"])
+    for how in ("button", "header"):
+        click(1135, 26)
+        wait(lambda: layers(1, False), "quick settings before detaching")
+        grow()
+        if how == "button":
+            click(1249, 77)
+        else:
+            key("drag", 700 + offset[0], 77 + offset[1], 760 + offset[0], 377 + offset[1])
+        wid, place = detached(f"detached by {how}")
+        time.sleep(.5)
+        wid, place = detached(f"settled after {how}")
+        print(f"detached by {how} at {place}", flush=True)
+        shot(f"split-detached-{how}")
+        expected = (152, 56) if how == "button" else (212, 356)
+        assert all(abs(a - b) <= 2 for a, b in zip(place, expected)), (place, expected)
+        control({"kind": "close", "id": wid})
+        wait(lambda: not snapshot()["windows"], "detached window closed")
+        time.sleep(1.2)
     # Unsaved changes move to a window instead of being lost.
     click(1135, 26)
     wait(lambda: layers(1, False), "quick settings before the unsaved test")
