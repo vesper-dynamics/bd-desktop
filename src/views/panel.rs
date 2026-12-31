@@ -185,6 +185,11 @@ impl Panel {
             || self.overview.is_open()
     }
 
+    /// Passive grouped hover must never cover an unrelated deliberate menu.
+    pub(super) fn group_preview_allowed(&self) -> bool {
+        !self.any_popover_open() || self.task_menu.preview_is_open()
+    }
+
     /// Drop stale handles for popovers that were closed directly via Close/Escape.
     fn prune_popovers(&mut self, cx: &mut Context<Self>) {
         if let Some(handle) = self.launcher
@@ -752,6 +757,9 @@ impl Panel {
 
         let tooltip_entry = entry.clone();
         let tooltip_icon = icon.clone();
+        let hover_entry = entry.clone();
+        let hover_icon = icon.clone();
+        let grouped_preview = count > 1 && control_available;
         let menu_entry = entry.clone();
         let menu_icon = icon.clone();
         let menu_entry_click = entry.clone();
@@ -884,9 +892,40 @@ impl Panel {
                         ),
                 )
             })
-            .tooltip(move |_, cx| {
-                cx.new(|_| TaskTooltip::new(tooltip_entry.clone(), tooltip_icon.clone()))
-                    .into()
+            .when(!grouped_preview, |d| {
+                d.tooltip(move |_, cx| {
+                    cx.new(|_| TaskTooltip::new(tooltip_entry.clone(), tooltip_icon.clone()))
+                        .into()
+                })
+            })
+            .when(grouped_preview, |d| {
+                let leave_key = hover_entry.key.clone();
+                let exit_key = leave_key.clone();
+                d.on_mouse_move(cx.listener(
+                    move |panel, event: &gpui::MouseMoveEvent, window, cx| {
+                        // Actual motion re-arms hover even if GPUI retained the
+                        // previous element hover state across layer-surface leave.
+                        if event.pressed_button.is_none() {
+                            let origin = panel.origin_at(event.position, window, cx);
+                            let control = panel.control.clone();
+                            panel.task_menu.hover_entry(
+                                hover_entry.clone(),
+                                hover_icon.clone(),
+                                control,
+                                origin,
+                                cx,
+                            );
+                        }
+                    },
+                ))
+                .on_hover(cx.listener(move |panel, hovered: &bool, _, cx| {
+                    if !*hovered {
+                        panel.task_menu.leave_hover(&leave_key, cx);
+                    }
+                }))
+                .on_mouse_exit(cx.listener(move |panel, _, _, cx| {
+                    panel.task_menu.leave_hover(&exit_key, cx);
+                }))
             })
             .on_drag(drag_payload, |drag, _, _, cx| {
                 let label = drag.label.clone();
@@ -956,14 +995,11 @@ impl Panel {
                                 let origin = panel.menu_origin(e, w, cx);
                                 let control = panel.control.clone();
                                 panel.close_other_popovers(Some(PopoverSlot::TaskMenu), cx);
-                                panel.task_menu.open(
+                                panel.task_menu.open_group(
                                     menu_entry_click.clone(),
                                     menu_icon_click.clone(),
                                     control,
                                     origin,
-                                    can_earlier,
-                                    can_later,
-                                    can_pin,
                                     cx,
                                 );
                             }

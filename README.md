@@ -135,12 +135,17 @@ quick settings, active background tray apps, configurable 12/24-hour clock
 with optional date, and a trailing Show Desktop edge strip. An empty tray is
 hidden, and Now Playing is optional.
 
-Right-clicking any taskbar entry (or clicking a grouped multi-window entry)
-opens an anchored context menu with accurate compositor window metadata (never
-fake thumbnails), focus/minimize/restore, move to workspace 1–4, close window
-or close all, open a new window review, pin/unpin, and keyboard-accessible
-reorder. Drag-to-reorder works directly on pinned entries (persisted to
-`panel.json`) and unpinned running entries (preserved in-session).
+Hovering a grouped running entry opens a compact preview on the dock's
+interior edge, showing each real window title, application icon and active
+or minimized state without stealing keyboard focus. A primary click opens
+the same concise window picker with keyboard focus; select a row to focus
+it or its close icon to close that exact window. Confirmed closed members
+disappear while other members remain selectable. Right-click instead opens
+the separate context menu for minimize/restore, move to workspace 1–4,
+close all, new window review, pin/unpin and reorder. The preview contains
+truthful metadata, not fabricated or screen-cropped thumbnails. Drag-to-reorder
+works directly on pinned entries (persisted to `panel.json`) and unpinned
+running entries (preserved in-session).
 
 The optional activity island opens its focus timer and, when an actual compatible player is available, media controls.
 

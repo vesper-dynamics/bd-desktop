@@ -181,6 +181,9 @@ pub struct ControlSnapshot {
     /// Whether the compositor pointer currently rests inside a mapped shell panel.
     #[serde(default)]
     pub pointer_on_panel: bool,
+    /// Actual pointer inside a mapped task menu, absent on older compositors.
+    #[serde(default)]
+    pub(crate) pointer_on_task_menu: Option<bool>,
     /// Logical output width.
     #[serde(default)]
     pub output_width: i32,

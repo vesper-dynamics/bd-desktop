@@ -255,3 +255,30 @@ available. The Settings behavior button is Dodge windows; legacy styles
 retain their existing Reserve edge and Auto-hide controls. Dedicated
 split-dock and split-information namespaces allow the compositor to apply
 overlap-sensitive visibility only to nonreserving Split anchors.
+
+## 2026-12-31 · Grouped task preview and picker
+
+Grouped primary clicks now use the compact anchored icon/title/state picker,
+not the context menu. Hover uses that same card view after a short dwell,
+above a bottom dock instead of GPUI's clipped generic tooltip. It is
+passive (no keyboard steal), survives travel across the dock-to-preview gap,
+and dismisses when both are left; actual pointer motion re-arms stale GPUI
+hover entry. The explicit clicked picker owns keyboard focus and Escape,
+direct row focus, and each member's independent close. Closed members
+are removed only after control confirms their disappearance; remaining
+members stay available. Right-click context actions are unchanged.
+
+The authenticated control snapshot now includes optional
+`pointer_on_task_menu` (actual mapped layer bounds); old server responses
+remain readable. Reconciliation avoids stale Wayland cross-layer hover. No
+scene crop, screenshot thumbnail or private client content is shown; actual
+icons and title/state metadata are used. Genuine window-only thumbnails
+require a separate bounded compositor render/transport design.
+
+`scripts/group-picker-smoke` under an isolated virtual seat starts two foot
+windows with distinct titles, one maximized over a nonreserving Split dock.
+It verifies edge reveal, full hover preview, no keyboard theft, transit and
+leave/dodge, re-entry, distinct context versus clicked picker, Escape focus
+return, each real window's typed bytes, two confirmed closes with remaining
+row retained, and final dismissal. Desktop strict checks passed (61 unit and
+7 integration). No physical session, packages, or runtime overlay changed.

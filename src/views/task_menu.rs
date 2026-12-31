@@ -4,14 +4,18 @@
 use super::popover::Origin;
 use crate::{
     shell_control::{Action, ShellControl},
-    taskbar::TaskEntry,
+    taskbar::{TaskEntry, TaskWindow},
 };
 use bd_gui::{
-    ActionAvailability, ButtonVariant, Role, action_button, card, col, color, keyboard_group, row,
-    section_label,
+    ActionAvailability, ButtonVariant, Icon, Role, action_button, card, col, color, icon_button,
+    icon_view, keyboard_group, row, section_label,
 };
 use gpui::{Context, SharedString, WeakEntity, Window, WindowHandle, div, prelude::*, px};
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// Hover tooltip showing accurate window metadata for a unified taskbar entry.
 pub(super) struct TaskTooltip {
@@ -25,29 +29,96 @@ impl TaskTooltip {
     }
 }
 
+/// Every preview is actual window metadata. Application icons identify the
+/// source; no desktop screenshot, fake thumbnail or synthetic window content.
+fn app_icon(icon: Option<&PathBuf>, size: f32) -> impl IntoElement {
+    div()
+        .flex_none()
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when_some(icon, |d, path| {
+            d.child(gpui::img(path.clone()).size(px(size)))
+        })
+        .when(icon.is_none(), |d| {
+            d.child(icon_view(Icon::Apps, size - 3., Role::Muted))
+        })
+}
+
+fn window_caption(win: &TaskWindow, workspace: Option<usize>) -> String {
+    let status = if win.active && win.placement.as_deref() == Some("fullscreen") && !win.minimized {
+        "Active · Fullscreen"
+    } else {
+        win.status_label()
+    };
+    if let Some(ws) = win.workspace
+        && workspace.is_some_and(|current| current != ws)
+    {
+        format!("{status} · Workspace {}", ws + 1)
+    } else {
+        status.into()
+    }
+}
+
+fn window_identity(win: &TaskWindow, icon: Option<&PathBuf>, caption: String) -> impl IntoElement {
+    row()
+        .flex_1()
+        .min_w(px(0.))
+        .gap_2()
+        .child(app_icon(icon, 25.))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .truncate()
+                        .font_weight(if win.active {
+                            gpui::FontWeight::SEMIBOLD
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .child(SharedString::from(win.display_title())),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(color(if win.active {
+                            Role::Accent
+                        } else {
+                            Role::Muted
+                        }))
+                        .truncate()
+                        .child(caption),
+                ),
+        )
+}
+
 impl gpui::Render for TaskTooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let count = self.entry.windows.len();
         let mut root = col()
-            .max_w(px(300.))
+            .w(px(300.))
             .p_2()
             .gap_1()
-            .rounded_md()
+            .rounded(px(12.))
             .border_1()
             .border_color(color(Role::Border))
             .bg(color(Role::Panel))
-            .text_color(color(Role::Body))
-            .child(
+            .text_color(color(Role::Body));
+        if count == 0 {
+            return root.child(
                 row()
-                    .gap_2()
-                    .items_center()
-                    .when_some(self.icon.as_ref(), |d, path| {
-                        d.child(gpui::img(path.clone()).size(px(18.)))
-                    })
+                    .child(app_icon(self.icon.as_ref(), 25.))
                     .child(
                         div()
+                            .min_w(px(0.))
                             .flex_1()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .truncate()
                             .child(SharedString::from(self.entry.label.clone())),
                     )
@@ -55,66 +126,67 @@ impl gpui::Render for TaskTooltip {
                         div()
                             .text_size(px(11.))
                             .text_color(color(Role::Muted))
-                            .child(if count == 0 {
-                                "Pinned".into()
-                            } else if count == 1 {
-                                "1 window".into()
-                            } else {
-                                format!("{count} windows")
-                            }),
+                            .child("Pinned"),
                     ),
             );
-
-        for win in self.entry.windows.iter().take(4) {
-            let mut meta = Vec::new();
-            if let Some(ws) = win.workspace {
-                meta.push(format!("WS {}", ws + 1));
-            }
-            meta.push(win.status_label().into());
-            if let Some(g) = win.geometry {
-                meta.push(format!("{}×{}", g.width, g.height));
-            }
+        }
+        if count > 1 {
             root = root.child(
                 div()
                     .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .bg(color(Role::Raised))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .truncate()
-                            .child(SharedString::from(win.display_title())),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(color(Role::Muted))
-                            .child(meta.join(" · ")),
-                    ),
+                    .text_size(px(12.))
+                    .text_color(color(Role::Muted))
+                    .truncate()
+                    .child(SharedString::from(self.entry.label.clone())),
             );
         }
-        if count > 4 {
+        for win in self.entry.windows.iter().take(5) {
             root = root.child(
                 div()
-                    .text_size(px(11.))
-                    .text_color(color(Role::Muted))
-                    .child(format!("+{} more windows", count - 4)),
+                    .p_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(
+                        color(if win.active {
+                            Role::Accent
+                        } else {
+                            Role::Border
+                        })
+                        .opacity(0.4),
+                    )
+                    .when(win.active, |d| d.bg(color(Role::Focus)))
+                    .when(!win.active, |d| d.bg(color(Role::Raised)))
+                    .child(window_identity(
+                        win,
+                        self.icon.as_ref(),
+                        window_caption(win, None),
+                    )),
             );
         }
-        root.child(
-            div()
-                .text_size(px(10.))
-                .text_color(color(Role::Muted))
-                .child(if count > 1 {
-                    "Click to choose window · Right-click for menu"
-                } else {
-                    "Right-click for actions"
-                }),
-        )
+        if count > 5 {
+            root = root.child(
+                div()
+                    .px_2()
+                    .text_size(px(11.))
+                    .text_color(color(Role::Muted))
+                    .child(format!("{} more · click to choose", count - 5)),
+            );
+        }
+        root
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuMode {
+    Context,
+    Picker,
+    Hover,
+}
+
+const PICKER_WIDTH: f32 = 352.;
+fn picker_height(count: usize) -> f32 {
+    // Compact for two windows, with bounded scroll for larger groups.
+    48. + (count.clamp(1, 6) as f32) * 57.
 }
 
 /// Anchored popover for a taskbar entry's window list and context actions.
@@ -127,10 +199,239 @@ pub(super) struct TaskMenu {
     can_move_earlier: bool,
     can_move_later: bool,
     can_pin: bool,
+    mode: MenuMode,
+    focus: gpui::FocusHandle,
+    pending_close: BTreeMap<String, Instant>,
+    last_hover_contact: Instant,
+}
+
+impl TaskMenu {
+    fn refresh_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.mode == MenuMode::Context {
+            return false;
+        }
+        let Some(snapshot) = self
+            .control
+            .as_ref()
+            .map(ShellControl::snapshot)
+            .filter(|state| state.ok)
+        else {
+            return false;
+        };
+        if self.mode == MenuMode::Hover
+            && let Some(on_preview) = snapshot.pointer_on_task_menu
+        {
+            // Surface-local hover can remain stale across Wayland layer
+            // boundaries. Keep the preview when the actual pointer is in
+            // either area, and expire after a short transit grace elsewhere.
+            if on_preview || snapshot.pointer_on_panel {
+                self.last_hover_contact = Instant::now();
+            } else if self.last_hover_contact.elapsed() >= Duration::from_millis(450) {
+                window.remove_window();
+                return true;
+            }
+        }
+        let previous = self.entry.windows.clone();
+        let before_pending = self.pending_close.len();
+        self.entry.windows.retain_mut(|win| {
+            if let Some(state) = snapshot.windows.iter().find(|state| state.id == win.id) {
+                win.active = state.active;
+                win.minimized = state.minimized;
+                win.workspace = Some(state.workspace);
+                win.tiled = state.tiled;
+                win.placement = state.placement.clone();
+                win.geometry = state.committed_geometry.or(state.geometry);
+                true
+            } else {
+                // A known window disappearing is confirmation, not an assumed
+                // success. A newly observed foreign handle can precede control.
+                win.workspace.is_none() && !self.pending_close.contains_key(&win.id)
+            }
+        });
+        self.pending_close.retain(|id, age| {
+            self.entry.windows.iter().any(|window| &window.id == id)
+                && age.elapsed() < Duration::from_secs(3)
+        });
+        if self.entry.windows.is_empty() {
+            window.remove_window();
+            return true;
+        } else if previous != self.entry.windows || before_pending != self.pending_close.len() {
+            if previous.len() != self.entry.windows.len() {
+                let width = window.viewport_size().width;
+                window.resize(gpui::size(
+                    width,
+                    px(picker_height(self.entry.windows.len())),
+                ));
+            }
+            cx.notify();
+        }
+        false
+    }
+
+    fn close_member(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.pending_close.contains_key(id) {
+            return;
+        }
+        if let Some(control) = &self.control
+            && control.send(Action::Close { id: id.into() })
+        {
+            self.pending_close.insert(id.into(), Instant::now());
+            cx.notify();
+        }
+    }
+
+    fn render_picker(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let snapshot = self
+            .control
+            .as_ref()
+            .map(ShellControl::snapshot)
+            .filter(|state| state.ok);
+        let workspace = snapshot.as_ref().map(|state| state.workspace);
+        let mut list = div()
+            .id("grouped-windows")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(5.));
+        for (index, win) in self.entry.windows.iter().enumerate() {
+            let pending = self.pending_close.contains_key(&win.id);
+            let ready = !pending
+                && snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.windows.iter().any(|state| state.id == win.id));
+            let title = win.display_title();
+            let focus_id = win.id.clone();
+            let close_id = win.id.clone();
+            let control = self.control.clone();
+            let caption = if pending {
+                "Closing…".into()
+            } else {
+                window_caption(win, workspace)
+            };
+            let focus = div()
+                .id(("focus-group-member", index))
+                .role(gpui::Role::Button)
+                .aria_label(format!("Focus {title}"))
+                .flex_1()
+                .h_full()
+                .min_w(px(0.))
+                .px_2()
+                .flex()
+                .items_center()
+                .rounded(px(8.))
+                .child(window_identity(win, self.icon.as_ref(), caption))
+                .when(ready, |d| {
+                    d.tab_index(0)
+                        .cursor_pointer()
+                        .hover(|d| d.bg(color(Role::Hover)))
+                        .focus_visible(|d| d.border_2().border_color(color(Role::Accent)))
+                        .on_click(move |_, window, _| {
+                            if control.as_ref().is_some_and(|c| {
+                                c.send(Action::Activate {
+                                    id: focus_id.clone(),
+                                })
+                            }) {
+                                window.remove_window();
+                            }
+                        })
+                });
+            let close = div()
+                .id(("close-group-member", index))
+                .role(gpui::Role::Button)
+                .aria_label(format!("Close {title}"))
+                .flex_none()
+                .size(px(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .child(icon_view(
+                    Icon::Close,
+                    17.,
+                    if ready { Role::Muted } else { Role::Disabled },
+                ))
+                .when(ready, |d| {
+                    d.tab_index(0)
+                        .cursor_pointer()
+                        .hover(|d| d.bg(color(Role::Hover)))
+                        .focus_visible(|d| d.border_2().border_color(color(Role::Accent)))
+                        .on_click(
+                            cx.listener(move |menu, _, _, cx| menu.close_member(&close_id, cx)),
+                        )
+                });
+            list = list.child(
+                row()
+                    .id(("group-member", index))
+                    .flex_none()
+                    .h(px(52.))
+                    .gap_1()
+                    .pr_1()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(
+                        color(if win.active {
+                            Role::Accent
+                        } else {
+                            Role::Border
+                        })
+                        .opacity(0.5),
+                    )
+                    .bg(color(if win.active {
+                        Role::Focus
+                    } else {
+                        Role::Raised
+                    }))
+                    .child(focus)
+                    .child(close),
+            );
+        }
+        let panel = self.panel.clone();
+        let key = self.entry.key.clone();
+        let body = keyboard_group(col())
+            .id("window-picker")
+            .track_focus(&self.focus)
+            .when(self.mode == MenuMode::Hover, |d| {
+                d.on_hover(move |inside: &bool, _, cx| {
+                    let _ = panel.update(cx, |panel, cx| {
+                        panel.task_menu.preview_hover(&key, *inside, cx)
+                    });
+                })
+            })
+            .size_full()
+            .p_2()
+            .gap_1()
+            .text_color(color(Role::Body))
+            .child(
+                row()
+                    .h(px(30.))
+                    .px_1()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(px(13.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(SharedString::from(self.entry.label.clone())),
+                    )
+                    .child(
+                        icon_button("dismiss-group", Icon::Close, "Close picker", false)
+                            .on_click(|_, w, _| w.remove_window()),
+                    ),
+            )
+            .child(list);
+        super::popover::reveal(body, Some(self.origin.bottom), true).into_any_element()
+    }
 }
 
 impl gpui::Render for TaskMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.mode != MenuMode::Context {
+            return self.render_picker(cx);
+        }
         let count = self.entry.windows.len();
         let control_ready = self.control.as_ref().is_some_and(|c| c.snapshot().ok);
         let mut body = keyboard_group(col())
@@ -431,16 +732,21 @@ impl gpui::Render for TaskMenu {
 
         let _ = cx;
         let content = body.child(section_label("Actions")).child(actions);
-        super::popover::reveal(content, Some(self.origin.bottom), true)
+        super::popover::reveal(content, Some(self.origin.bottom), true).into_any_element()
     }
 }
 
-/// Panel-owned lifecycle for the taskbar context menu / grouped window picker.
+/// One panel-owned slot, with distinct ordinary-click window picker and
+/// right-click context actions. Async generations prevent stale popovers.
 #[derive(Default)]
 pub(super) struct TaskMenuSurface {
     handle: Option<WindowHandle<TaskMenu>>,
     opening: bool,
-    active_key: Option<String>,
+    active: Option<(String, MenuMode)>,
+    generation: u64,
+    hover_trigger: Option<String>,
+    hover_inside: bool,
+    hover_revision: u64,
 }
 
 impl TaskMenuSurface {
@@ -448,8 +754,28 @@ impl TaskMenuSurface {
         self.handle.is_some() || self.opening
     }
 
+    pub(super) fn preview_is_open(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|(_, mode)| *mode == MenuMode::Hover)
+    }
+
+    fn clear_hover(&mut self) {
+        self.hover_trigger = None;
+        self.hover_inside = false;
+        self.hover_revision = self.hover_revision.wrapping_add(1);
+    }
+
     pub(super) fn close(&mut self, cx: &mut Context<super::panel::Panel>) {
-        self.active_key = None;
+        self.clear_hover();
+        self.close_surface(cx);
+    }
+
+    fn close_surface(&mut self, cx: &mut Context<super::panel::Panel>) {
+        self.active = None;
+        self.hover_inside = false;
+        self.generation = self.generation.wrapping_add(1);
+        self.opening = false;
         if let Some(handle) = self.handle.take() {
             let _ = handle.update(cx, |_, w, _| w.remove_window());
         }
@@ -457,11 +783,122 @@ impl TaskMenuSurface {
 
     pub(super) fn prune(&mut self, cx: &mut Context<super::panel::Panel>) {
         if let Some(handle) = self.handle
-            && handle.update(cx, |_, _, _| {}).is_err()
+            && handle
+                .update(cx, |menu, w, cx| menu.refresh_picker(w, cx))
+                .unwrap_or(true)
         {
             self.handle = None;
-            self.active_key = None;
+            self.active = None;
+            self.clear_hover();
         }
+    }
+
+    /// Deliberate short hover dwell. A passive preview must never steal
+    /// application keyboard focus, stack over another menu, or open after
+    /// the pointer has moved to a different dock entry.
+    pub(super) fn hover_entry(
+        &mut self,
+        entry: TaskEntry,
+        icon: Option<PathBuf>,
+        control: Option<ShellControl>,
+        origin: Origin,
+        cx: &mut Context<super::panel::Panel>,
+    ) {
+        if self.hover_trigger.as_deref() == Some(entry.key.as_str()) {
+            return;
+        }
+        self.hover_trigger = Some(entry.key.clone());
+        self.hover_revision = self.hover_revision.wrapping_add(1);
+        let revision = self.hover_revision;
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(350))
+                .await;
+            let _ = weak.update(cx, |panel, cx| {
+                if panel.task_menu.hover_revision == revision
+                    && panel.task_menu.hover_trigger.as_deref() == Some(entry.key.as_str())
+                    && panel.group_preview_allowed()
+                    && control.as_ref().is_some_and(|control| {
+                        let snapshot = control.snapshot();
+                        snapshot.ok && snapshot.pointer_on_panel
+                    })
+                {
+                    panel.task_menu.open_mode(
+                        entry,
+                        icon,
+                        control,
+                        origin,
+                        false,
+                        false,
+                        false,
+                        MenuMode::Hover,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn leave_hover(&mut self, key: &str, cx: &mut Context<super::panel::Panel>) {
+        if self.hover_trigger.as_deref() != Some(key) {
+            return;
+        }
+        self.hover_trigger = None;
+        self.schedule_hover_close(cx);
+    }
+
+    fn preview_hover(&mut self, key: &str, inside: bool, cx: &mut Context<super::panel::Panel>) {
+        if self
+            .active
+            .as_ref()
+            .is_none_or(|(active, mode)| active != key || *mode != MenuMode::Hover)
+        {
+            return;
+        }
+        if self.hover_inside == inside {
+            return;
+        }
+        self.hover_inside = inside;
+        self.schedule_hover_close(cx);
+    }
+
+    fn schedule_hover_close(&mut self, cx: &mut Context<super::panel::Panel>) {
+        self.hover_revision = self.hover_revision.wrapping_add(1);
+        if !self.preview_is_open() || self.hover_inside || self.hover_trigger.is_some() {
+            return;
+        }
+        let revision = self.hover_revision;
+        cx.spawn(async move |weak, cx| {
+            // Allow the pointer to travel across the small panel-to-preview gap.
+            cx.background_executor()
+                .timer(Duration::from_millis(350))
+                .await;
+            let _ = weak.update(cx, |panel, cx| {
+                if panel.task_menu.hover_revision == revision
+                    && panel.task_menu.preview_is_open()
+                    && panel.task_menu.hover_trigger.is_none()
+                    && !panel.task_menu.hover_inside
+                {
+                    let inside = panel.task_menu.handle.and_then(|handle| {
+                        handle
+                            .update(cx, |menu, _, _| {
+                                menu.control
+                                    .as_ref()
+                                    .map(ShellControl::snapshot)
+                                    .and_then(|state| state.pointer_on_task_menu)
+                            })
+                            .ok()
+                            .flatten()
+                    });
+                    if inside != Some(true) {
+                        panel.task_menu.close(cx);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -476,47 +913,141 @@ impl TaskMenuSurface {
         can_pin: bool,
         cx: &mut Context<super::panel::Panel>,
     ) {
-        if self.opening {
-            return;
-        }
-        let same_key = self.active_key.as_deref() == Some(entry.key.as_str());
-        if let Some(handle) = self.handle.take()
-            && handle.update(cx, |_, w, _| w.remove_window()).is_ok()
-            && same_key
-        {
-            self.active_key = None;
-            return;
-        }
-        let height = (205. + (entry.windows.len().min(4) as f32) * 112.).min(540.);
-        let options = origin.options("org.babydragon.task-menu", 370., height);
-        let panel = cx.entity().downgrade();
-        let key = entry.key.clone();
-        self.active_key = Some(key);
-        self.opening = true;
-        let opening = cx.open_window(options, move |_, cx| {
-            cx.new(|_| TaskMenu {
-                panel,
+        self.open_mode(
+            entry,
+            icon,
+            control,
+            origin,
+            can_move_earlier,
+            can_move_later,
+            can_pin,
+            MenuMode::Context,
+            cx,
+        );
+    }
+
+    pub(super) fn open_group(
+        &mut self,
+        entry: TaskEntry,
+        icon: Option<PathBuf>,
+        control: Option<ShellControl>,
+        origin: Origin,
+        cx: &mut Context<super::panel::Panel>,
+    ) {
+        if entry.windows.len() > 1 {
+            self.open_mode(
                 entry,
                 icon,
                 control,
                 origin,
-                can_move_earlier,
-                can_move_later,
-                can_pin,
+                false,
+                false,
+                false,
+                MenuMode::Picker,
+                cx,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_mode(
+        &mut self,
+        entry: TaskEntry,
+        icon: Option<PathBuf>,
+        control: Option<ShellControl>,
+        origin: Origin,
+        can_move_earlier: bool,
+        can_move_later: bool,
+        can_pin: bool,
+        mode: MenuMode,
+        cx: &mut Context<super::panel::Panel>,
+    ) {
+        self.prune(cx);
+        let identity = (entry.key.clone(), mode);
+        let same = self.active.as_ref() == Some(&identity) && self.is_open();
+        if same && mode == MenuMode::Hover {
+            return;
+        }
+        if mode != MenuMode::Hover {
+            self.clear_hover();
+        }
+        self.close_surface(cx);
+        if same {
+            return;
+        }
+        let (width, height) = match mode {
+            MenuMode::Context => (
+                370.,
+                (205. + (entry.windows.len().min(4) as f32) * 112.).min(540.),
+            ),
+            MenuMode::Picker | MenuMode::Hover => {
+                (PICKER_WIDTH, picker_height(entry.windows.len()))
+            }
+        };
+        let mut options = origin.options("org.babydragon.task-menu", width, height);
+        if let gpui::WindowKind::LayerShell(layer) = &mut options.kind {
+            layer.keyboard_interactivity = match mode {
+                MenuMode::Picker => gpui::layer_shell::KeyboardInteractivity::Exclusive,
+                MenuMode::Hover => gpui::layer_shell::KeyboardInteractivity::None,
+                MenuMode::Context => layer.keyboard_interactivity,
+            };
+        }
+        let panel = cx.entity().downgrade();
+        self.active = Some(identity);
+        self.opening = true;
+        let generation = self.generation;
+        let opening = cx.open_window(options, move |window, cx| {
+            cx.new(|cx| {
+                let focus = cx.focus_handle();
+                if mode == MenuMode::Picker {
+                    window.focus(&focus, cx);
+                }
+                TaskMenu {
+                    panel,
+                    entry,
+                    icon,
+                    control,
+                    origin,
+                    can_move_earlier,
+                    can_move_later,
+                    can_pin,
+                    mode,
+                    focus,
+                    pending_close: Default::default(),
+                    last_hover_contact: Instant::now(),
+                }
             })
         });
         cx.spawn(async move |weak, cx| {
             let result = opening.await;
             let _ = weak.update(cx, |panel, cx| {
+                if panel.task_menu.generation != generation {
+                    if let Ok(handle) = result {
+                        let _ = handle.update(cx, |_, w, _| w.remove_window());
+                    }
+                    return;
+                }
                 panel.task_menu.opening = false;
                 if let Ok(handle) = result {
                     panel.task_menu.handle = Some(handle);
                 } else {
-                    panel.task_menu.active_key = None;
+                    panel.task_menu.active = None;
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_has_compact_bounded_height() {
+        assert_eq!(picker_height(2), 162.);
+        assert_eq!(picker_height(1), 105.);
+        assert_eq!(picker_height(100), picker_height(6));
     }
 }
