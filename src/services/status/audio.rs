@@ -13,7 +13,7 @@ pub(crate) struct Audio {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SinkIdentity {
     id: u32,
-    serial: u64,
+    pub(crate) serial: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum AudioAction {

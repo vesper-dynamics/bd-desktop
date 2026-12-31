@@ -9,14 +9,10 @@ use crate::{
     },
 };
 use bd_gui::{
-    ActionAvailability, ButtonVariant, Icon, Role, action_button, card, col, color, icon_view,
-    keyboard_group, progress_bar, row, section_label,
+    ActionAvailability, ButtonVariant, Icon, Role, action_button, col, color, icon_view,
+    keyboard_group, progress_bar, row, section_label, slider, tile, tile_title,
 };
-use gpui::{
-    Bounds, Context, MouseButton, Pixels, WeakEntity, Window, WindowHandle, canvas, div,
-    prelude::*, px,
-};
-use std::{cell::Cell, rc::Rc};
+use gpui::{Context, WeakEntity, Window, WindowHandle, div, prelude::*, px};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StatusTrigger {
@@ -30,8 +26,6 @@ pub(super) struct StatusView {
     service: Handle,
     notifications: Option<NoticeHandle>,
     panel_origin: Option<bool>,
-    track: Rc<Cell<Bounds<Pixels>>>,
-    armed: Option<Audio>,
     control: Option<crate::shell_control::ShellControl>,
     pending_power: Option<SessionAction>,
     power_busy: bool,
@@ -44,8 +38,6 @@ impl StatusView {
             service: Handle::fixture(),
             notifications: None,
             panel_origin: None,
-            track: Default::default(),
-            armed: None,
             control: None,
             pending_power: None,
             power_busy: false,
@@ -66,15 +58,6 @@ impl StatusView {
             })
         {
             cx.notify();
-        }
-    }
-
-    fn drag_volume(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        if let Some(expected) = self.armed {
-            let b = self.track.get();
-            if let Some(value) = slider_value(f32::from(x - b.left()), f32::from(b.size.width)) {
-                self.volume(expected, value, cx);
-            }
         }
     }
 }
@@ -116,22 +99,6 @@ impl StatusView {
     }
 }
 
-fn slider_value(x: f32, width: f32) -> Option<u8> {
-    (x.is_finite() && width.is_finite() && width > 0.)
-        .then(|| (100. * x / width).round().clamp(0., 100.) as u8)
-}
-fn wheel_volume(current: u16, delta: gpui::ScrollDelta) -> u8 {
-    let y = match delta {
-        gpui::ScrollDelta::Lines(p) => p.y * (5. / 3.),
-        gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / 8.,
-    };
-    if !y.is_finite() || y == 0. {
-        return current.min(100) as u8;
-    }
-    let step = y.round().abs().max(1.) * y.signum();
-    (f32::from(current.min(100)) + step).clamp(0., 100.) as u8
-}
-
 impl gpui::Render for StatusView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = self.service.snapshot();
@@ -146,24 +113,6 @@ impl gpui::Render for StatusView {
 
         let mut root = keyboard_group(col())
             .id("quick-settings-content")
-            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-                if event.pressed_button == Some(MouseButton::Left) {
-                    this.drag_volume(event.position.x, cx);
-                } else {
-                    this.armed = None;
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
-                    this.drag_volume(event.position.x, cx);
-                    this.armed = None;
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.armed = None),
-            )
             .size_full()
             .p_3()
             .gap_2()
@@ -185,24 +134,9 @@ impl gpui::Render for StatusView {
                 .gap_2()
                 .items_stretch()
                 .child(
-                    card()
+                    tile()
                         .flex_1()
-                        .p_2()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            row()
-                                .gap_1()
-                                .items_center()
-                                .child(icon_view(Icon::Network, 15., Role::Accent))
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child("Network"),
-                                ),
-                        )
+                        .child(tile_title(Icon::Network, "Network"))
                         .child(
                             div()
                                 .text_size(px(12.))
@@ -230,24 +164,9 @@ impl gpui::Render for StatusView {
                         }),
                 )
                 .child(
-                    card()
+                    tile()
                         .flex_1()
-                        .p_2()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            row()
-                                .gap_1()
-                                .items_center()
-                                .child(icon_view(Icon::Battery, 15., Role::Accent))
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child("Power"),
-                                ),
-                        )
+                        .child(tile_title(Icon::Battery, "Power"))
                         .child(div().text_size(px(12.)).child(power_text))
                         .when_some(s.battery, |d, pct| {
                             d.child(progress_bar(f32::from(pct) / 100., Role::Accent))
@@ -257,29 +176,16 @@ impl gpui::Render for StatusView {
         // Real-functionality session quick toggles (only shown when the service is active).
         if let Some(notifications) = self.notifications.clone() {
             let dnd = notifications.snapshot().dnd;
-            root = root.child(row().gap_2().child(action_button(
-                "quick-dnd",
-                if dnd {
-                    "Do Not Disturb: On"
-                } else {
-                    "Do Not Disturb: Off"
-                },
-                if dnd {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
-                },
-                ActionAvailability::Ready,
-                move |_, _, _| {
+            root = root.child(
+                bd_gui::toggle_row("quick-dnd", "Do Not Disturb", dnd).on_click(move |_, _, _| {
                     notifications.send(NoticeAction::SetDnd(!dnd));
-                },
-            )));
+                }),
+            );
         }
 
         // Sound section: interactive when --audio-controls is enabled, read-only otherwise.
-        let mut sound_card = card().p_2().flex().flex_col().gap_2();
+        let mut sound_card = tile();
         if let Some(audio) = s.audio {
-            let capture = self.track.clone();
             let enabled = self.service.controls() && audio.sink.is_some();
             sound_card = sound_card
                 .child(
@@ -325,72 +231,23 @@ impl gpui::Render for StatusView {
                             .into_any_element()
                         })
                         .child(
-                            div()
-                                .id("volume-track")
-                                .relative()
-                                .flex_1()
-                                .min_w(px(40.))
-                                .h(px(28.))
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .h(px(20.))
-                                        .rounded_full()
-                                        .bg(color(Role::Raised))
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .rounded_full()
-                                                .w(gpui::relative(
-                                                    f32::from(audio.volume.min(100)) / 100.,
-                                                ))
-                                                .bg(color(if audio.muted {
-                                                    Role::Muted
-                                                } else {
-                                                    Role::Accent
-                                                })),
-                                        ),
-                                )
-                                .child(
-                                    canvas(move |b, _, _| capture.set(b), |_, (), _, _| {})
-                                        .absolute()
-                                        .inset_0(),
-                                )
-                                .when(enabled, |d| {
-                                    d.cursor_pointer()
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(
-                                                move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                                    this.armed = this
-                                                        .track
-                                                        .get()
-                                                        .contains(&event.position)
-                                                        .then_some(audio);
-                                                    this.drag_volume(event.position.x, cx);
-                                                },
-                                            ),
-                                        )
-                                        .on_scroll(cx.listener(
-                                            move |this, event: &gpui::ScrollEvent, _, cx| {
-                                                if let Some(current) = this
-                                                    .service
-                                                    .snapshot()
-                                                    .audio
-                                                    .filter(|a| a.sink == audio.sink)
-                                                {
-                                                    this.volume(
-                                                        current,
-                                                        wheel_volume(current.volume, event.delta),
-                                                        cx,
-                                                    );
-                                                    cx.stop_propagation();
-                                                }
-                                            },
-                                        ))
-                                }),
+                            slider(
+                                ("volume", audio.sink.map_or(0, |s| s.serial)),
+                                "Volume",
+                                audio.volume.min(100) as u8,
+                                0..=100,
+                            )
+                            .ink(if audio.muted {
+                                Role::Muted
+                            } else {
+                                Role::Accent
+                            })
+                            .wheel()
+                            .when(enabled, |s| {
+                                s.on_change(cx.processor(move |this: &mut Self, value, _, cx| {
+                                    this.volume(audio, value, cx)
+                                }))
+                            }),
                         )
                         .child(
                             div()
@@ -424,13 +281,7 @@ impl gpui::Render for StatusView {
             s.ok && s.native_session
         }) {
             let state = control.snapshot();
-            let mut power = card().p_2().flex().flex_col().gap_1().child(
-                row()
-                    .items_center()
-                    .gap_1()
-                    .child(icon_view(Icon::Power, 15., Role::Accent))
-                    .child("Session"),
-            );
+            let mut power = tile().child(tile_title(Icon::Power, "Session"));
             if state.logout_pending {
                 power = power
                     .child("Waiting for open apps to close.")
@@ -639,8 +490,6 @@ impl StatusSurface {
                 service,
                 notifications,
                 panel_origin: Some(origin.bottom),
-                track: Default::default(),
-                armed: None,
                 control,
                 pending_power: None,
                 power_busy: false,
@@ -664,21 +513,5 @@ impl StatusSurface {
             });
         })
         .detach();
-    }
-}
-
-#[cfg(test)]
-mod slider_tests {
-    use super::*;
-    #[test]
-    fn direct_click_drag_clamps_and_scroll_adjusts() {
-        assert_eq!(slider_value(50., 200.), Some(25));
-        assert_eq!(slider_value(-50., 200.), Some(0));
-        assert_eq!(slider_value(220., 200.), Some(100));
-        assert_eq!(slider_value(10., 0.), None);
-        let wheel = |y| gpui::ScrollDelta::Lines(gpui::point(0., y));
-        assert_eq!(wheel_volume(55, wheel(3.)), 60);
-        assert_eq!(wheel_volume(3, wheel(-3.)), 0);
-        assert_eq!(wheel_volume(98, wheel(6.)), 100);
     }
 }

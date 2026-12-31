@@ -7,8 +7,8 @@ use crate::{
     },
 };
 use bd_gui::{
-    ActionAvailability, ButtonVariant, Role, TextField, action_button, card, col, color,
-    keyboard_group, row,
+    ActionAvailability, ButtonVariant, Icon, Role, TextField, action_button, col, color,
+    keyboard_group, note, row, tile, tile_title, toggle_row,
 };
 use gpui::{Context, Entity, Window, div, prelude::*, px};
 use std::rc::Rc;
@@ -114,38 +114,19 @@ impl LayoutView {
     }
     fn applets(&self, cx: &mut Context<Self>) -> gpui::Div {
         if self.draft.presentation == Presentation::Split {
-            return col()
-                .gap_3()
-                .flex_1()
-                .min_h(px(0.))
-                .child(
-                    card()
-                        .p_3()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child("Top islands")
-                        .child(
-                            div()
-                                .text_color(color(Role::Muted))
-                                .text_size(px(12.))
-                                .child("Spaces · Date & notifications · System controls"),
-                        ),
-                )
-                .child(
-                    card()
-                        .p_3()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child("Bottom dock")
-                        .child(
-                            div()
-                                .text_color(color(Role::Muted))
-                                .text_size(px(12.))
-                                .child("Apps and interactive media when active"),
-                        )
-                        .children(
+            return div().flex_1().min_h(px(0.)).child(
+                tile()
+                    .id("split-dock")
+                    .max_h_full()
+                    .overflow_y_scroll()
+                    .p_3()
+                    .gap_2()
+                    .child(tile_title(Icon::PanelBottom, "Show in the bottom dock"))
+                    .child(note(
+                        "The top always has spaces, date and system controls. Media appears while playing.",
+                    ))
+                    .child(
+                        col().gap_0().children(
                             [
                                 Applet::Pins,
                                 Applet::Tasks,
@@ -156,33 +137,22 @@ impl LayoutView {
                             .enumerate()
                             .map(|(i, a)| {
                                 let enabled = self.draft.applets.contains(&a);
-                                row()
-                                    .id(("split-visible", i))
-                                    .justify_between()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(a.label())
-                                    .child(action_button(
-                                        "toggle",
-                                        if enabled { "On" } else { "Off" },
-                                        if enabled {
-                                            ButtonVariant::Primary
-                                        } else {
-                                            ButtonVariant::Secondary
-                                        },
-                                        ActionAvailability::Ready,
-                                        cx.listener(move |v, _, _, cx| {
+                                div().id(("split-visible", i)).child(
+                                    toggle_row("toggle", a.label(), enabled).on_click(cx.listener(
+                                        move |v, _, _, cx| {
                                             if enabled {
                                                 v.draft.remove(a);
                                             } else {
                                                 v.draft.add(a);
                                             }
                                             cx.notify();
-                                        }),
-                                    ))
+                                        },
+                                    )),
+                                )
                             }),
                         ),
-                );
+                    ),
+            );
         }
         let selected = self.draft.applets.clone();
         row()
@@ -191,13 +161,11 @@ impl LayoutView {
             .min_h(px(0.))
             .gap_3()
             .child(
-                card()
+                tile()
                     .flex_1()
-                    .p_2()
+                    .p_3()
                     .gap_2()
-                    .flex()
-                    .flex_col()
-                    .child("Visible items · in order")
+                    .child(tile_title(Icon::ViewList, "Visible items · in order"))
                     .child(
                         div()
                             .id("visible-applets")
@@ -254,13 +222,11 @@ impl LayoutView {
                     ),
             )
             .child(
-                card()
+                tile()
                     .w(px(185.))
-                    .p_2()
-                    .flex()
-                    .flex_col()
+                    .p_3()
                     .gap_2()
-                    .child("Available items")
+                    .child(tile_title(Icon::Plus, "Available items"))
                     .child(
                         div()
                             .text_size(px(12.))
@@ -306,13 +272,14 @@ impl LayoutView {
             .min_h(px(0.))
             .gap_3()
             .child(
-                card()
+                tile()
                     .flex_1()
-                    .p_2()
-                    .flex()
-                    .flex_col()
+                    .p_3()
                     .gap_2()
-                    .child(format!("Pinned apps · {} / {}", pins.len(), MAX_PINS))
+                    .child(tile_title(
+                        Icon::Bookmark,
+                        format!("Pinned apps · {} / {}", pins.len(), MAX_PINS),
+                    ))
                     .child(
                         div()
                             .id("current-pins")
@@ -368,13 +335,11 @@ impl LayoutView {
                     ),
             )
             .child(
-                card()
+                tile()
                     .flex_1()
-                    .p_2()
-                    .flex()
-                    .flex_col()
+                    .p_3()
                     .gap_2()
-                    .child("Installed apps")
+                    .child(tile_title(Icon::Apps, "Installed apps"))
                     .child(self.search.clone())
                     .child(
                         div()
@@ -428,247 +393,248 @@ impl gpui::Render for LayoutView {
         let dirty = self.saved != self.draft;
         keyboard_group(col())
             .size_full()
-            .gap_2()
+            .gap_3()
             .bg(bd_gui::canvas_bg())
             .text_color(color(Role::Body))
             .id("layout-editor")
             .child(
-                div()
-                    .text_color(color(Role::Muted))
-                    .text_size(px(12.))
-                    .child("Choose what appears on your taskbar. Changes apply when saved."),
-            )
-            .child(
-                row()
+                tile()
+                    .p_3()
                     .gap_2()
-                    .items_center()
+                    .child(tile_title(Icon::PanelBottom, "Layout"))
                     .child(
-                        div()
-                            .w(px(108.))
-                            .text_color(color(Role::Muted))
-                            .child("Placement"),
-                    )
-                    .children(
-                        [Placement::Top, Placement::Bottom]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, edge)| {
-                                div().id(("edge", index)).child(action_button(
-                                    "choose-edge",
-                                    if edge.bottom() { "Bottom" } else { "Top" },
-                                    if self.draft.edge == edge {
-                                        ButtonVariant::Primary
-                                    } else {
-                                        ButtonVariant::Secondary
-                                    },
-                                    Self::ready(self.draft.presentation != Presentation::Split),
-                                    cx.listener(move |v, _, _, cx| {
-                                        v.draft.edge = edge;
-                                        cx.notify()
+                        row()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w(px(108.))
+                                    .text_color(color(Role::Muted))
+                                    .child("Placement"),
+                            )
+                            .children(
+                                [Placement::Top, Placement::Bottom]
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(index, edge)| {
+                                        div().id(("edge", index)).child(action_button(
+                                            "choose-edge",
+                                            if edge.bottom() { "Bottom" } else { "Top" },
+                                            if self.draft.edge == edge {
+                                                ButtonVariant::Primary
+                                            } else {
+                                                ButtonVariant::Secondary
+                                            },
+                                            Self::ready(
+                                                self.draft.presentation != Presentation::Split,
+                                            ),
+                                            cx.listener(move |v, _, _, cx| {
+                                                v.draft.edge = edge;
+                                                cx.notify()
+                                            }),
+                                        ))
                                     }),
-                                ))
-                            }),
-                    ),
-            )
-            .child(
-                row()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .w(px(108.))
-                            .text_color(color(Role::Muted))
-                            .child("Style"),
+                            ),
                     )
-                    .children(
-                        Presentation::ALL
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, style)| {
-                                div().id(("style", index)).child(action_button(
-                                    "choose-style",
-                                    style.label(),
-                                    if self.draft.presentation == style {
-                                        ButtonVariant::Primary
-                                    } else {
-                                        ButtonVariant::Secondary
-                                    },
-                                    ActionAvailability::Ready,
-                                    cx.listener(move |v, _, _, cx| {
-                                        v.draft.select_presentation(style);
-                                        cx.notify()
-                                    }),
-                                ))
-                            }),
-                    ),
-            )
-            .child(
-                row()
-                    .gap_2()
-                    .items_center()
                     .child(
-                        div()
-                            .w(px(108.))
-                            .text_color(color(Role::Muted))
-                            .child("Behavior"),
+                        row()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w(px(108.))
+                                    .text_color(color(Role::Muted))
+                                    .child("Style"),
+                            )
+                            .children(Presentation::ALL.into_iter().enumerate().map(
+                                |(index, style)| {
+                                    div().id(("style", index)).child(action_button(
+                                        "choose-style",
+                                        style.label(),
+                                        if self.draft.presentation == style {
+                                            ButtonVariant::Primary
+                                        } else {
+                                            ButtonVariant::Secondary
+                                        },
+                                        ActionAvailability::Ready,
+                                        cx.listener(move |v, _, _, cx| {
+                                            v.draft.select_presentation(style);
+                                            cx.notify()
+                                        }),
+                                    ))
+                                },
+                            )),
                     )
-                    .child(action_button(
-                        "reserve",
-                        if self.draft.presentation == Presentation::Split {
-                            "Dodge windows"
-                        } else {
-                            "Reserve edge"
-                        },
-                        if (self.draft.presentation == Presentation::Split && !self.draft.reserve)
-                            || (self.draft.presentation != Presentation::Split
-                                && self.draft.reserve
-                                && !self.draft.auto_hide)
-                        {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Secondary
-                        },
-                        Self::ready(
-                            self.draft.presentation == Presentation::Split || !self.draft.auto_hide,
-                        ),
-                        cx.listener(|v, _, _, cx| {
-                            v.draft.reserve = !v.draft.reserve;
-                            if v.draft.presentation == Presentation::Split {
-                                v.draft.auto_hide = false;
-                            }
-                            cx.notify()
-                        }),
-                    ))
-                    .when(self.draft.presentation != Presentation::Split, |r| {
-                        r.child(action_button(
-                            "auto-hide",
-                            "Auto-hide",
-                            if self.draft.auto_hide {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Secondary
-                            },
-                            ActionAvailability::Ready,
-                            cx.listener(|v, _, _, cx| {
-                                v.draft.auto_hide = !v.draft.auto_hide;
-                                cx.notify()
-                            }),
-                        ))
-                    })
-                    .when(
-                        !matches!(
-                            self.draft.presentation,
-                            Presentation::Islands | Presentation::Split
-                        ),
-                        |r| {
-                            r.child(action_button(
-                                "rounded-glass",
-                                "Rounded glass",
-                                if self.draft.rounded {
+                    .child(
+                        row()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w(px(108.))
+                                    .text_color(color(Role::Muted))
+                                    .child("Behavior"),
+                            )
+                            .child(action_button(
+                                "reserve",
+                                if self.draft.presentation == Presentation::Split {
+                                    "Dodge windows"
+                                } else {
+                                    "Reserve edge"
+                                },
+                                if (self.draft.presentation == Presentation::Split
+                                    && !self.draft.reserve)
+                                    || (self.draft.presentation != Presentation::Split
+                                        && self.draft.reserve
+                                        && !self.draft.auto_hide)
+                                {
                                     ButtonVariant::Primary
                                 } else {
                                     ButtonVariant::Secondary
                                 },
-                                ActionAvailability::Ready,
+                                Self::ready(
+                                    self.draft.presentation == Presentation::Split
+                                        || !self.draft.auto_hide,
+                                ),
                                 cx.listener(|v, _, _, cx| {
-                                    v.draft.rounded = !v.draft.rounded;
+                                    v.draft.reserve = !v.draft.reserve;
+                                    if v.draft.presentation == Presentation::Split {
+                                        v.draft.auto_hide = false;
+                                    }
                                     cx.notify()
                                 }),
                             ))
-                        },
-                    )
-                    .when(self.draft.presentation == Presentation::Split, |r| {
-                        r.child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(color(Role::Muted))
-                                .child(if self.draft.reserve {
-                                    "Reserved edges"
-                                } else {
-                                    "Reveals at screen edge"
-                                }),
-                        )
-                    })
-                    .when(self.draft.presentation == Presentation::Islands, |r| {
-                        r.child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(color(Role::Muted))
-                                .child("Rounded glass always active for Islands"),
-                        )
-                    }),
-            )
-            .child(
-                row()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .w(px(108.))
-                            .text_color(color(Role::Muted))
-                            .child("Workspaces"),
-                    )
-                    .children((1..=4).map(|count| {
-                        div().id(("workspace-count", count)).child(action_button(
-                            "count",
-                            count.to_string(),
-                            if self.draft.workspaces == count {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Secondary
-                            },
-                            ActionAvailability::Ready,
-                            cx.listener(move |v, _, _, cx| {
-                                v.draft.workspaces = count;
-                                cx.notify();
+                            .when(self.draft.presentation != Presentation::Split, |r| {
+                                r.child(action_button(
+                                    "auto-hide",
+                                    "Auto-hide",
+                                    if self.draft.auto_hide {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Secondary
+                                    },
+                                    ActionAvailability::Ready,
+                                    cx.listener(|v, _, _, cx| {
+                                        v.draft.auto_hide = !v.draft.auto_hide;
+                                        cx.notify()
+                                    }),
+                                ))
+                            })
+                            .when(
+                                !matches!(
+                                    self.draft.presentation,
+                                    Presentation::Islands | Presentation::Split
+                                ),
+                                |r| {
+                                    r.child(action_button(
+                                        "rounded-glass",
+                                        "Rounded glass",
+                                        if self.draft.rounded {
+                                            ButtonVariant::Primary
+                                        } else {
+                                            ButtonVariant::Secondary
+                                        },
+                                        ActionAvailability::Ready,
+                                        cx.listener(|v, _, _, cx| {
+                                            v.draft.rounded = !v.draft.rounded;
+                                            cx.notify()
+                                        }),
+                                    ))
+                                },
+                            )
+                            .when(self.draft.presentation == Presentation::Split, |r| {
+                                r.child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(color(Role::Muted))
+                                        .child(if self.draft.reserve {
+                                            "Reserved edges"
+                                        } else {
+                                            "Reveals at screen edge"
+                                        }),
+                                )
+                            })
+                            .when(self.draft.presentation == Presentation::Islands, |r| {
+                                r.child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(color(Role::Muted))
+                                        .child("Rounded glass always active for Islands"),
+                                )
                             }),
-                        ))
-                    })),
-            )
-            .child(
-                row()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .w(px(108.))
-                            .text_color(color(Role::Muted))
-                            .child("Clock"),
                     )
-                    .child(action_button(
-                        "clock-24h",
-                        if self.draft.clock_24h {
-                            "24-hour"
-                        } else {
-                            "12-hour"
-                        },
-                        ButtonVariant::Secondary,
-                        ActionAvailability::Ready,
-                        cx.listener(|v, _, _, cx| {
-                            v.draft.clock_24h = !v.draft.clock_24h;
-                            cx.notify();
-                        }),
-                    ))
-                    .children(
-                        [DateFormat::None, DateFormat::Short, DateFormat::Iso]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, fmt)| {
-                                div().id(("date-fmt", index)).child(action_button(
-                                    "date",
-                                    fmt.label(),
-                                    if self.draft.clock_date == fmt {
+                    .child(
+                        row()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w(px(108.))
+                                    .text_color(color(Role::Muted))
+                                    .child("Workspaces"),
+                            )
+                            .children((1..=4).map(|count| {
+                                div().id(("workspace-count", count)).child(action_button(
+                                    "count",
+                                    count.to_string(),
+                                    if self.draft.workspaces == count {
                                         ButtonVariant::Primary
                                     } else {
                                         ButtonVariant::Secondary
                                     },
                                     ActionAvailability::Ready,
                                     cx.listener(move |v, _, _, cx| {
-                                        v.draft.clock_date = fmt;
+                                        v.draft.workspaces = count;
                                         cx.notify();
                                     }),
                                 ))
-                            }),
+                            })),
+                    )
+                    .child(
+                        row()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w(px(108.))
+                                    .text_color(color(Role::Muted))
+                                    .child("Clock"),
+                            )
+                            .child(action_button(
+                                "clock-24h",
+                                if self.draft.clock_24h {
+                                    "24-hour"
+                                } else {
+                                    "12-hour"
+                                },
+                                ButtonVariant::Secondary,
+                                ActionAvailability::Ready,
+                                cx.listener(|v, _, _, cx| {
+                                    v.draft.clock_24h = !v.draft.clock_24h;
+                                    cx.notify();
+                                }),
+                            ))
+                            .children(
+                                [DateFormat::None, DateFormat::Short, DateFormat::Iso]
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(index, fmt)| {
+                                        div().id(("date-fmt", index)).child(action_button(
+                                            "date",
+                                            fmt.label(),
+                                            if self.draft.clock_date == fmt {
+                                                ButtonVariant::Primary
+                                            } else {
+                                                ButtonVariant::Secondary
+                                            },
+                                            ActionAvailability::Ready,
+                                            cx.listener(move |v, _, _, cx| {
+                                                v.draft.clock_date = fmt;
+                                                cx.notify();
+                                            }),
+                                        ))
+                                    }),
+                            ),
                     ),
             )
             .child(

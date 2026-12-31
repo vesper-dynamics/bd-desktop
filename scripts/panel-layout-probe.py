@@ -89,19 +89,23 @@ try:
     g=win["committed_geometry"]
     def settings_click(x,y):
         click(g["x"]+x,g["y"]+y-44)
-    settings_click(419,254) # Dock
-    settings_click(377,292) # Stop reserving the entire edge
-    settings_click(421,330) # Three workspaces
-    settings_click(862,521) # Pins before Apps
-    settings_click(377,406) # Pinned apps
+    settings_click(576,266) # Split, only to see its own page
+    time.sleep(.3)
+    shot("taskbar-settings-split")
+    settings_click(1053,737) # Revert
+    settings_click(432,266) # Dock
+    settings_click(390,304) # Stop reserving the entire edge
+    settings_click(433,342) # Three workspaces
+    settings_click(858,551) # Pins before Apps
+    settings_click(376,435) # Pinned apps
     shot("pin-page")
     assert not layout.exists(),"draft unexpectedly wrote layout"
     # First app is the alphabetically ordered Other fixture. Each pinned row
     # disappears from the available list; Pinned synthetic then occupies it.
-    settings_click(1183,527)
-    settings_click(1183,527)
+    settings_click(1179,557)
+    settings_click(1179,557)
     shot("pins-added")
-    settings_click(548,521) # Move Pinned synthetic before Other fixture
+    settings_click(544,551) # Move Pinned synthetic before Other fixture
     shot("pins-reordered")
     settings_click(1164,737)
     wait(lambda:layout.exists(),"explicit Settings save wrote layout")
