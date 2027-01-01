@@ -1,11 +1,11 @@
 //! Passive wallpaper layer: a built-in default or explicitly recorded image.
 //! Decode away from the UI; never scan directories or change host background.
+use bd_gui::ui::{App, Context, RenderImage, Window, div, img, prelude::*, px};
 use bd_gui::{DesktopRole, DesktopSurface, Role, color};
 use bd_theme::settings::{
     MAX_WALLPAPER_BYTES, MAX_WALLPAPER_DIMENSION, MAX_WALLPAPER_PIXELS, ThemeStore, Wallpaper,
     WallpaperFile,
 };
-use gpui::{App, Context, RenderImage, Window, div, img, prelude::*, px};
 use image::{DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, imageops::FilterType};
 use std::{io::Cursor, sync::Arc, time::Duration};
 
@@ -173,7 +173,7 @@ impl Background {
         }
     }
 }
-impl gpui::Render for Background {
+impl bd_gui::ui::Render for Background {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .relative()
@@ -185,14 +185,19 @@ impl gpui::Render for Background {
                     img(art.backdrop.clone())
                         .absolute()
                         .size_full()
-                        .object_fit(gpui::ObjectFit::Cover),
+                        .object_fit(bd_gui::ui::ObjectFit::Cover),
                 )
-                .child(div().absolute().size_full().bg(gpui::rgba(0x00000066)))
+                .child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .bg(bd_gui::ui::rgba(0x00000066)),
+                )
                 .child(
                     img(art.image.clone())
                         .absolute()
                         .size_full()
-                        .object_fit(gpui::ObjectFit::Contain),
+                        .object_fit(bd_gui::ui::ObjectFit::Contain),
                 )
             })
             .when(self.ready && self.art.is_none(), |root| {

@@ -1,11 +1,11 @@
 //! Render the attention preview on GPUI's private headless backend.
 use bd_desktop::views::AttentionView;
-use gpui::{App, AppContext};
+use bd_gui::ui::{App, AppContext};
 use std::{cell::Cell, rc::Rc};
 fn main() {
     let passed = Rc::new(Cell::new(false));
     let result = passed.clone();
-    gpui_platform::headless().run(move |cx: &mut App| {
+    bd_gui::headless_application().run(move |cx: &mut App| {
         let opening = cx.open_window(
             bd_gui::AppWindowSpec::standard("org.babydragon.attention.check")
                 .unwrap()

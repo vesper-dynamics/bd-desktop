@@ -3,12 +3,12 @@ use bd_desktop::{
     catalog::{Catalog, parse_entry},
     views::LauncherView,
 };
-use gpui::{App, AppContext};
+use bd_gui::ui::{App, AppContext};
 use std::{cell::Cell, path::Path, rc::Rc};
 fn main() {
     let passed = Rc::new(Cell::new(false));
     let result = passed.clone();
-    gpui_platform::headless().run(move |cx: &mut App| {
+    bd_gui::headless_application().run(move |cx: &mut App| {
         let source = Path::new("/synthetic/demo.desktop");
         let catalog = Catalog {
             applications: vec![

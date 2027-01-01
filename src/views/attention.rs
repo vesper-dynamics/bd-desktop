@@ -1,17 +1,17 @@
 //! Synthetic desktop attention presentation; no effects outside this process.
 use crate::attention::{Attention, EDITING, MUSIC, PROFILE};
+use bd_gui::ui::{App, AppContext, Context, Window, div, prelude::*, px};
 use bd_gui::{
     ActionAvailability, AppWindowSpec, ButtonVariant, Role, action_button, card, color,
     keyboard_group, row,
 };
-use gpui::{App, AppContext, Context, Window, div, prelude::*, px};
 
 /// Compact activity views around a primary focus.
 #[derive(Default)]
 pub struct AttentionView {
     model: Attention,
 }
-impl gpui::Render for AttentionView {
+impl bd_gui::ui::Render for AttentionView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (groups, omitted) = self.model.context();
         let music = self.model.active() == MUSIC;

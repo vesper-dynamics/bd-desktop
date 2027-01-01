@@ -1,6 +1,6 @@
 //! Synthetic ordinary-window reference for service views, without any host adapters.
 use super::{calendar::Calendar, status::StatusView};
-use gpui::{Context, Entity, Window, div, prelude::*, px};
+use bd_gui::ui::{Context, Entity, Window, div, prelude::*, px};
 /// Actual media, calendar and status views with fixed sample status, no service I/O.
 pub struct ServicePreview {
     calendar: Entity<Calendar>,
@@ -22,7 +22,7 @@ impl ServicePreview {
         }
     }
 }
-impl gpui::Render for ServicePreview {
+impl bd_gui::ui::Render for ServicePreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()

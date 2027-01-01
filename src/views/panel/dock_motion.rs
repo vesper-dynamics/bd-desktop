@@ -1,6 +1,6 @@
 //! Fixed dock hit boxes with an interruptible, paint-only magnification ripple.
 use bd_gui::motion::{CONTROL, LEAVE, MotionValue};
-use gpui::{Bounds, Pixels, Point, Window, prelude::*, px};
+use bd_gui::ui::{Bounds, Pixels, Point, Window, prelude::*, px};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Instant};
 
 type Slots = Rc<RefCell<Vec<(String, Bounds<Pixels>)>>>;
@@ -77,7 +77,7 @@ impl DockMotion {
     /// The next frame sees native pointer coordinates against these stable slots.
     pub(super) fn slot(&self, key: String) -> impl IntoElement {
         let slots = self.slots.clone();
-        gpui::canvas(
+        bd_gui::ui::canvas(
             move |bounds, _, _| slots.borrow_mut().push((key, bounds)),
             |_, (), _, _| {},
         )
@@ -89,7 +89,7 @@ impl DockMotion {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{point, px, size};
+    use bd_gui::ui::{point, px, size};
     fn layout(motion: &DockMotion) {
         for (id, center) in [("a", 20.), ("b", 62.), ("c", 104.), ("d", 146.)] {
             motion.slots.borrow_mut().push((

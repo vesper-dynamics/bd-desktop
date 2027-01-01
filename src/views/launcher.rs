@@ -1,19 +1,19 @@
 //! Search and explicit launch preview. Querying, selecting or closing does not spawn a process.
 use crate::{catalog::Catalog, state::Launcher};
+use bd_gui::ui::{
+    Context, Entity, Focusable, SharedString, UniformListScrollHandle, Window, div, prelude::*, px,
+    uniform_list,
+};
 use bd_gui::{
     ActionAvailability, ButtonVariant, Role, TextField, action_button, banner, card, color,
     keyboard_group, presence, row,
-};
-use gpui::{
-    Context, Entity, Focusable, SharedString, UniformListScrollHandle, Window, div, prelude::*, px,
-    uniform_list,
 };
 
 /// Window or embedded launcher backed by the same pure state model.
 pub struct LauncherView {
     state: Launcher,
     panel_origin: Option<bool>,
-    panel: Option<gpui::WeakEntity<super::panel::Panel>>,
+    panel: Option<bd_gui::ui::WeakEntity<super::panel::Panel>>,
     search: Entity<TextField>,
     status: String,
     scroll: UniformListScrollHandle,
@@ -57,7 +57,8 @@ impl LauncherView {
         .detach();
         cx.observe(&search, |view, field, cx| {
             view.state.search(field.read(cx).text());
-            view.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+            view.scroll
+                .scroll_to_item(0, bd_gui::ui::ScrollStrategy::Top);
             cx.notify();
         })
         .detach();
@@ -108,7 +109,7 @@ impl LauncherView {
         self.panel_origin = Some(bottom);
         self
     }
-    pub(super) fn with_panel(mut self, panel: gpui::WeakEntity<super::panel::Panel>) -> Self {
+    pub(super) fn with_panel(mut self, panel: bd_gui::ui::WeakEntity<super::panel::Panel>) -> Self {
         self.panel = Some(panel);
         self
     }
@@ -141,7 +142,12 @@ impl LauncherView {
         view.status = status;
         view
     }
-    fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn key(
+        &mut self,
+        event: &bd_gui::ui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if window.default_prevented() || self.search.read(cx).is_composing() {
             return;
         }
@@ -159,19 +165,19 @@ impl LauncherView {
             "up" | "down" if self.search.read(cx).focus_handle(cx).is_focused(window) => {
                 if let Some(row) = self.state.navigate(keys.key == "down") {
                     self.scroll
-                        .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+                        .scroll_to_item(row, bd_gui::ui::ScrollStrategy::Nearest);
                 }
             }
             "home" | "end" if self.search.read(cx).focus_handle(cx).is_focused(window) => {
                 if let Some(row) = self.state.select_edge(keys.key == "home") {
                     self.scroll
-                        .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+                        .scroll_to_item(row, bd_gui::ui::ScrollStrategy::Nearest);
                 }
             }
             "pageup" | "pagedown" if self.search.read(cx).focus_handle(cx).is_focused(window) => {
                 if let Some(row) = self.state.navigate_page(keys.key == "pagedown", 6) {
                     self.scroll
-                        .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+                        .scroll_to_item(row, bd_gui::ui::ScrollStrategy::Nearest);
                 }
             }
             "enter" if self.search.read(cx).focus_handle(cx).is_focused(window) => {
@@ -185,7 +191,8 @@ impl LauncherView {
                     self.state.pending = None;
                 } else if self.state.category.is_some() {
                     self.state.set_category(None);
-                    self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                    self.scroll
+                        .scroll_to_item(0, bd_gui::ui::ScrollStrategy::Top);
                 } else {
                     presence::dismiss(window, cx);
                 }
@@ -250,7 +257,7 @@ pub(super) fn compact_height(count: usize, grid: bool, pending: bool) -> f32 {
     };
     (134. + content + if pending { 110. } else { 0. }).clamp(208., 460.)
 }
-impl gpui::Render for LauncherView {
+impl bd_gui::ui::Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let host = cx.entity();
         let categories = self.state.available_categories();
@@ -261,8 +268,9 @@ impl gpui::Render for LauncherView {
             if self.requested_height != Some(desired) {
                 self.requested_height = Some(desired);
                 let width = window.viewport_size().width;
-                window
-                    .on_next_frame(move |window, _| window.resize(gpui::size(width, px(desired))));
+                window.on_next_frame(move |window, _| {
+                    window.resize(bd_gui::ui::size(width, px(desired)))
+                });
             }
         }
         let content =
@@ -290,7 +298,7 @@ impl gpui::Render for LauncherView {
                                 .child(
                                     div()
                                         .text_size(px(18.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .font_weight(bd_gui::ui::FontWeight::SEMIBOLD)
                                         .child("Apps"),
                                 )
                                 .child(
@@ -358,7 +366,7 @@ impl gpui::Render for LauncherView {
                         ActionAvailability::Ready,
                         cx.listener(|v, _, _, cx| {
                             v.state.set_category(None);
-                            v.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                            v.scroll.scroll_to_item(0, bd_gui::ui::ScrollStrategy::Top);
                             cx.notify();
                         }),
                     ));
@@ -374,7 +382,7 @@ impl gpui::Render for LauncherView {
                             ActionAvailability::Ready,
                             cx.listener(move |v, _, _, cx| {
                                 v.state.set_category(Some(cat));
-                                v.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                                v.scroll.scroll_to_item(0, bd_gui::ui::ScrollStrategy::Top);
                                 cx.notify();
                             }),
                         )));
@@ -454,7 +462,7 @@ impl gpui::Render for LauncherView {
                                                         .as_ref()
                                                         .and_then(|name| self.icons.get(name))
                                                     {
-                                                        gpui::img(icon.clone())
+                                                        bd_gui::ui::img(icon.clone())
                                                             .size(px(32.))
                                                             .into_any_element()
                                                     } else {
@@ -546,7 +554,7 @@ impl gpui::Render for LauncherView {
                                                     .as_ref()
                                                     .and_then(|name| view.icons.get(name))
                                                 {
-                                                    gpui::img(icon.clone())
+                                                    bd_gui::ui::img(icon.clone())
                                                         .size(px(24.))
                                                         .into_any_element()
                                                 } else {
@@ -573,7 +581,7 @@ impl gpui::Render for LauncherView {
                                                     .child(
                                                         div()
                                                             .truncate()
-                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .font_weight(bd_gui::ui::FontWeight::MEDIUM)
                                                             .child(SharedString::from(match &app
                                                                 .launch
                                                             {

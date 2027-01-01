@@ -1,11 +1,11 @@
 //! How quick settings grows into full Settings. The Settings process draws
 //! the growing panel, so its pages can never take the shell down. Both sides
 //! use this one description of the panel's place and of their short messages.
-use futures_channel::mpsc::{UnboundedReceiver, unbounded};
-use gpui::{
+use bd_gui::ui::{
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, layer_shell::Anchor, px,
     size,
 };
+use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 
@@ -69,7 +69,7 @@ impl PanelRequest {
 /// Keys go to this surface while it is open.
 pub(crate) fn take_keyboard(options: &mut WindowOptions) {
     if let WindowKind::LayerShell(layer) = &mut options.kind {
-        layer.keyboard_interactivity = gpui::layer_shell::KeyboardInteractivity::Exclusive;
+        layer.keyboard_interactivity = bd_gui::ui::layer_shell::KeyboardInteractivity::Exclusive;
     }
 }
 

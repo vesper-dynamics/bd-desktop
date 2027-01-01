@@ -3,11 +3,11 @@
 //! commands to the projected player.
 use super::popover::Origin;
 use crate::services::media::{Handle, Playback, Transport};
+use bd_gui::ui::{Context, SharedString, Window, WindowHandle, div, prelude::*, px};
 use bd_gui::{
     ActionAvailability, ButtonVariant, Icon, Role, Shape, action_button, card, col, color,
     icon_button, icon_view, keyboard_group, row, section_label,
 };
-use gpui::{Context, SharedString, Window, WindowHandle, div, prelude::*, px};
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -126,7 +126,7 @@ pub(super) fn strip(
         return Some(
             div()
                 .id("activity-pill")
-                .role(gpui::Role::Button)
+                .role(bd_gui::ui::A11yRole::Button)
                 .aria_label("Activity & focus timer")
                 .tab_index(0)
                 .focus_visible(|d| d.border_2().border_color(color(Role::Accent)))
@@ -165,7 +165,7 @@ pub(super) fn strip(
 
     let mut pill = div()
         .id("activity-pill")
-        .role(gpui::Role::Button)
+        .role(bd_gui::ui::A11yRole::Button)
         .aria_label("Contextual activity: media and focus timer")
         .tab_index(0)
         .focus_visible(|d| d.border_2().border_color(color(Role::Accent)))
@@ -198,7 +198,7 @@ pub(super) fn strip(
         pill = pill.child(
             div()
                 .text_size(px(12.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(bd_gui::ui::FontWeight::SEMIBOLD)
                 .text_color(color(if timer_running {
                     Role::Accent
                 } else {
@@ -280,7 +280,7 @@ struct ActivityView {
     bottom: bool,
 }
 
-impl gpui::Render for ActivityView {
+impl bd_gui::ui::Render for ActivityView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let timer_text = self.timer.formatted();
         let timer_active = self.timer.is_active();
@@ -340,7 +340,7 @@ impl gpui::Render for ActivityView {
                                 .flex_col()
                                 .child(
                                     div()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .font_weight(bd_gui::ui::FontWeight::SEMIBOLD)
                                         .truncate()
                                         .child(title),
                                 )
@@ -428,13 +428,13 @@ impl gpui::Render for ActivityView {
                         .child(
                             div()
                                 .text_size(px(12.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_weight(bd_gui::ui::FontWeight::SEMIBOLD)
                                 .child("Focus timer"),
                         )
                         .child(
                             div()
                                 .text_size(px(20.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_weight(bd_gui::ui::FontWeight::SEMIBOLD)
                                 .text_color(color(if timer_running {
                                     Role::Accent
                                 } else {

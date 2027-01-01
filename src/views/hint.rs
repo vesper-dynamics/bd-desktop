@@ -1,6 +1,6 @@
 //! The shell's one text tooltip, and clearing it when the pointer leaves.
+use bd_gui::ui::{App, Context, MouseExitEvent, SharedString, Window, div, prelude::*, px};
 use bd_gui::{Role, color};
-use gpui::{App, Context, MouseExitEvent, SharedString, Window, div, prelude::*, px};
 
 pub(super) struct Hint {
     title: SharedString,
@@ -27,7 +27,7 @@ impl Hint {
         }
     }
 }
-impl gpui::Render for Hint {
+impl bd_gui::ui::Render for Hint {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .max_w(px(320.))
@@ -54,12 +54,12 @@ impl gpui::Render for Hint {
 /// GPUI tooltips follow pointer motion only, so one shown as the pointer leaves
 /// a layer surface would stay over its neighbours. End with motion outside.
 pub(super) fn clear_on_exit(event: &MouseExitEvent, window: &mut Window, cx: &mut App) {
-    let event = gpui::MouseMoveEvent {
-        position: gpui::point(px(-1.), px(-1.)),
+    let event = bd_gui::ui::MouseMoveEvent {
+        position: bd_gui::ui::point(px(-1.), px(-1.)),
         pressed_button: event.pressed_button,
         modifiers: event.modifiers,
     };
     window.defer(cx, move |window, cx| {
-        window.dispatch_event(gpui::PlatformInput::MouseMove(event), cx);
+        window.dispatch_event(bd_gui::ui::PlatformInput::MouseMove(event), cx);
     });
 }

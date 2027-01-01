@@ -8,11 +8,11 @@ use crate::{
         status::{Audio, AudioAction, Handle},
     },
 };
+use bd_gui::ui::{Context, WeakEntity, Window, WindowHandle, div, prelude::*, px};
 use bd_gui::{
     ActionAvailability, ButtonVariant, Icon, Role, action_button, col, color, icon_view,
     keyboard_group, presence, progress_bar, row, section_label, slider, tile, tile_title,
 };
-use gpui::{Context, WeakEntity, Window, WindowHandle, div, prelude::*, px};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StatusTrigger {
@@ -29,7 +29,7 @@ pub(super) struct StatusView {
     /// Took over from the shrunken Settings panel, so it is already in place.
     settled: bool,
     /// Held from the start in the shell, so Escape closes the popover.
-    focus: Option<gpui::FocusHandle>,
+    focus: Option<bd_gui::ui::FocusHandle>,
     control: Option<crate::shell_control::ShellControl>,
     pending_power: Option<SessionAction>,
     power_busy: bool,
@@ -122,7 +122,7 @@ impl StatusView {
     }
 }
 
-impl gpui::Render for StatusView {
+impl bd_gui::ui::Render for StatusView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = self.service.snapshot();
         let network_text = s.network.unwrap_or("Unavailable");
@@ -172,7 +172,7 @@ impl gpui::Render for StatusView {
                         )
                         .id("network-open-settings")
                         .when(self.panel.is_some(), |d| {
-                            d.role(gpui::Role::Button)
+                            d.role(bd_gui::ui::A11yRole::Button)
                                 .aria_label("Wi-Fi settings")
                                 .tab_index(0)
                                 .focus_visible(|d| d.border_2().border_color(color(Role::Accent)))

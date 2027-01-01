@@ -1,11 +1,11 @@
 //! Render actual service views on the private GPUI headless platform.
 use bd_desktop::views::ServicePreview;
-use gpui::{App, AppContext};
+use bd_gui::ui::{App, AppContext};
 use std::{cell::Cell, rc::Rc};
 fn main() {
     let passed = Rc::new(Cell::new(false));
     let result = passed.clone();
-    gpui_platform::headless().run(move |cx: &mut App| {
+    bd_gui::headless_application().run(move |cx: &mut App| {
         let opening = cx.open_window(
             bd_gui::AppWindowSpec::standard("org.babydragon.services.check")
                 .unwrap()

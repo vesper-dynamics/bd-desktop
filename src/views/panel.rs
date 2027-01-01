@@ -11,13 +11,13 @@ use crate::panel_layout::{
     store::{Review, Store},
 };
 use crate::taskbar::{ClickIntent, TaskEntry, build_entries, reorder_keys};
+use bd_gui::ui::{
+    App, Context, MouseButton, SharedString, Window, WindowBackgroundAppearance, WindowHandle, div,
+    prelude::*, px,
+};
 use bd_gui::{
     ActionAvailability, AppWindowSpec, ButtonVariant, DesktopRole, DesktopSurface, Edge, Role,
     action_button, color, keyboard_group, row,
-};
-use gpui::{
-    App, Context, MouseButton, SharedString, Window, WindowBackgroundAppearance, WindowHandle, div,
-    prelude::*, px,
 };
 use std::{
     rc::Rc,
@@ -44,7 +44,7 @@ struct TaskDrag {
 }
 
 struct TaskDragPreview(String);
-impl gpui::Render for TaskDragPreview {
+impl bd_gui::ui::Render for TaskDragPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .px_2()
@@ -67,7 +67,7 @@ pub(super) struct Panel {
     layout_review: Review,
     panel_window: Option<WindowHandle<Panel>>,
     top_window: Option<WindowHandle<Panel>>,
-    top_id: Option<gpui::WindowId>,
+    top_id: Option<bd_gui::ui::WindowId>,
     top_opening: bool,
     info_hover: bool,
     info_width: bd_gui::motion::MotionValue,
@@ -135,14 +135,19 @@ mod workspace_tests {
 impl Panel {
     pub(super) fn menu_origin(
         &self,
-        event: &gpui::ClickEvent,
+        event: &bd_gui::ui::ClickEvent,
         window: &Window,
         cx: &App,
     ) -> Origin {
         self.origin_at(event.position(), window, cx)
     }
 
-    fn origin_at(&self, position: gpui::Point<gpui::Pixels>, window: &Window, cx: &App) -> Origin {
+    fn origin_at(
+        &self,
+        position: bd_gui::ui::Point<bd_gui::ui::Pixels>,
+        window: &Window,
+        cx: &App,
+    ) -> Origin {
         let output = self
             .control
             .as_ref()
@@ -515,7 +520,7 @@ impl Panel {
             if let Some(handle) = self.panel_window {
                 let reserve = self.effective_reserve() && !hidden;
                 let zone = panel_exclusive_zone(&self.layout, reserve);
-                let any: gpui::AnyWindowHandle = handle.into();
+                let any: bd_gui::ui::AnyWindowHandle = handle.into();
                 let _ = any.update(cx, |_, w, _| w.set_exclusive_zone(px(zone)));
             }
             self.sync_top(cx);
@@ -534,13 +539,13 @@ impl Panel {
                 match result {
                     Ok(handle) => {
                         if let Some(old) = panel.panel_window.take() {
-                            let any: gpui::AnyWindowHandle = old.into();
+                            let any: bd_gui::ui::AnyWindowHandle = old.into();
                             let _ = any.update(cx, |_, w, _| {
                                 w.set_exclusive_zone(px(0.));
                                 w.remove_window();
                             });
                         }
-                        let any: gpui::AnyWindowHandle = handle.into();
+                        let any: bd_gui::ui::AnyWindowHandle = handle.into();
                         let reserve = panel.effective_reserve() && !hidden;
                         let zone = panel_exclusive_zone(&panel.layout, reserve);
                         let _ = any.update(cx, |_, w, _| w.set_exclusive_zone(px(zone)));
@@ -681,7 +686,7 @@ impl Panel {
     /// The gear opens Settings beneath itself, where quick settings would be.
     pub(super) fn open_settings_here(
         &mut self,
-        event: &gpui::ClickEvent,
+        event: &bd_gui::ui::ClickEvent,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
@@ -787,8 +792,9 @@ impl Panel {
         // Opening the search palette is an explicit request to type now.
         // Unlike passive panels, this temporary overlay owns keyboard focus;
         // the compositor restores the previous workspace focus when it closes.
-        if split && let gpui::WindowKind::LayerShell(layer) = &mut options.kind {
-            layer.keyboard_interactivity = gpui::layer_shell::KeyboardInteractivity::Exclusive;
+        if split && let bd_gui::ui::WindowKind::LayerShell(layer) = &mut options.kind {
+            layer.keyboard_interactivity =
+                bd_gui::ui::layer_shell::KeyboardInteractivity::Exclusive;
         }
         self.opening = true;
         let panel = cx.entity().downgrade();
@@ -901,7 +907,7 @@ impl Panel {
 
         div()
             .id((id_prefix, index))
-            .role(gpui::Role::Button)
+            .role(bd_gui::ui::A11yRole::Button)
             .aria_label(aria)
             .relative()
             .flex_none()
@@ -928,7 +934,7 @@ impl Panel {
             .gap_1()
             .items_center()
             .when_some(icon, |d, path| {
-                d.child(gpui::img(path).size(px(if split { dock_image_size } else { 20. })))
+                d.child(bd_gui::ui::img(path).size(px(if split { dock_image_size } else { 20. })))
             })
             .when(split && !has_icon, |d| {
                 d.child(bd_gui::icon_view(
@@ -959,7 +965,7 @@ impl Panel {
                         .items_center()
                         .justify_center()
                         .text_size(px(10.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(bd_gui::ui::FontWeight::SEMIBOLD)
                         .text_color(color(Role::Accent))
                         .child(format!("{count}")),
                 )
@@ -1016,7 +1022,7 @@ impl Panel {
                 let leave_key = hover_entry.key.clone();
                 let exit_key = leave_key.clone();
                 d.on_mouse_move(cx.listener(
-                    move |panel, event: &gpui::MouseMoveEvent, window, cx| {
+                    move |panel, event: &bd_gui::ui::MouseMoveEvent, window, cx| {
                         // Actual motion re-arms hover even if GPUI retained the
                         // previous element hover state across layer-surface leave.
                         if event.pressed_button.is_none() {
@@ -1062,7 +1068,7 @@ impl Panel {
                     .focus_visible(|d| d.border_color(color(Role::Accent)))
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(move |panel, e: &gpui::MouseDownEvent, w, cx| {
+                        cx.listener(move |panel, e: &bd_gui::ui::MouseDownEvent, w, cx| {
                             let origin = panel.origin_at(e.position, w, cx);
                             let control = panel.control.clone();
                             panel.close_other_popovers(Some(PopoverSlot::TaskMenu), cx);
@@ -1078,51 +1084,53 @@ impl Panel {
                             );
                         }),
                     )
-                    .on_click(cx.listener(move |panel, e: &gpui::ClickEvent, w, cx| {
-                        use crate::shell_control::Action;
-                        if settings {
-                            panel.open_settings(cx);
-                            return;
-                        }
-                        match &intent {
-                            // A double-click must not open the app twice.
-                            ClickIntent::Launch(_) if e.click_count() > 1 => {}
-                            ClickIntent::Launch(desktop_id) => {
-                                let origin = panel.menu_origin(e, w, cx);
-                                panel.launch_pinned(desktop_id, origin, cx);
+                    .on_click(
+                        cx.listener(move |panel, e: &bd_gui::ui::ClickEvent, w, cx| {
+                            use crate::shell_control::Action;
+                            if settings {
+                                panel.open_settings(cx);
+                                return;
                             }
-                            ClickIntent::Minimize(id) => {
-                                panel.close_other_popovers(None, cx);
-                                if let Some(control) = &panel.control
-                                    && !control.send(Action::Minimize { id: id.clone() })
-                                {
-                                    eprintln!("Control busy");
+                            match &intent {
+                                // A double-click must not open the app twice.
+                                ClickIntent::Launch(_) if e.click_count() > 1 => {}
+                                ClickIntent::Launch(desktop_id) => {
+                                    let origin = panel.menu_origin(e, w, cx);
+                                    panel.launch_pinned(desktop_id, origin, cx);
                                 }
-                            }
-                            ClickIntent::Activate(id) => {
-                                panel.close_other_popovers(None, cx);
-                                if let Some(control) = &panel.control
-                                    && !control.send(Action::Activate { id: id.clone() })
-                                {
-                                    eprintln!("Control busy");
+                                ClickIntent::Minimize(id) => {
+                                    panel.close_other_popovers(None, cx);
+                                    if let Some(control) = &panel.control
+                                        && !control.send(Action::Minimize { id: id.clone() })
+                                    {
+                                        eprintln!("Control busy");
+                                    }
                                 }
+                                ClickIntent::Activate(id) => {
+                                    panel.close_other_popovers(None, cx);
+                                    if let Some(control) = &panel.control
+                                        && !control.send(Action::Activate { id: id.clone() })
+                                    {
+                                        eprintln!("Control busy");
+                                    }
+                                }
+                                ClickIntent::ShowGroup => {
+                                    let origin = panel.menu_origin(e, w, cx);
+                                    let control = panel.control.clone();
+                                    panel.close_other_popovers(Some(PopoverSlot::TaskMenu), cx);
+                                    panel.task_menu.open_group(
+                                        menu_entry_click.clone(),
+                                        menu_icon_click.clone(),
+                                        control,
+                                        origin,
+                                        cx,
+                                    );
+                                }
+                                ClickIntent::None => {}
                             }
-                            ClickIntent::ShowGroup => {
-                                let origin = panel.menu_origin(e, w, cx);
-                                let control = panel.control.clone();
-                                panel.close_other_popovers(Some(PopoverSlot::TaskMenu), cx);
-                                panel.task_menu.open_group(
-                                    menu_entry_click.clone(),
-                                    menu_icon_click.clone(),
-                                    control,
-                                    origin,
-                                    cx,
-                                );
-                            }
-                            ClickIntent::None => {}
-                        }
-                        cx.notify();
-                    }))
+                            cx.notify();
+                        }),
+                    )
             })
             .when(!interactive, |d| {
                 d.text_color(color(Role::Disabled))
@@ -1130,7 +1138,7 @@ impl Panel {
             })
     }
 
-    fn task_strip(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    fn task_strip(&self, cx: &mut Context<Self>) -> Option<bd_gui::ui::Div> {
         use crate::shell_control::Action;
         let control = self.control.as_ref().map(|client| client.snapshot());
         let available = control.as_ref().filter(|state| state.ok);
@@ -1214,8 +1222,12 @@ impl Panel {
     }
 }
 impl Panel {
-    fn render_applet(&self, applet: Applet, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        use gpui::IntoElement;
+    fn render_applet(
+        &self,
+        applet: Applet,
+        cx: &mut Context<Self>,
+    ) -> Option<bd_gui::ui::AnyElement> {
+        use bd_gui::ui::IntoElement;
         Some(match applet {
             Applet::Applications => {
                 let open = self.launcher.is_some() || self.opening;
@@ -1223,7 +1235,7 @@ impl Panel {
                     return Some(
                         div()
                             .id("split-apps")
-                            .role(gpui::Role::Button)
+                            .role(bd_gui::ui::A11yRole::Button)
                             .aria_label("Apps")
                             .tab_index(0)
                             .cursor_pointer()
@@ -1447,7 +1459,7 @@ impl Panel {
                 let active = snap.show_desktop_active;
                 div()
                     .id("show-desktop")
-                    .role(gpui::Role::Button)
+                    .role(bd_gui::ui::A11yRole::Button)
                     .aria_label(if active {
                         "Restore windows"
                     } else {
@@ -1490,7 +1502,7 @@ impl Panel {
         })
     }
 }
-impl gpui::Render for Panel {
+impl bd_gui::ui::Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.layout.presentation == Presentation::Split && self.is_top(window) {
             return self.render_split_top(window, cx).into_any_element();
@@ -1520,7 +1532,7 @@ impl gpui::Render for Panel {
             struct IslandGroup {
                 id: u8,
                 has_tasks: bool,
-                items: Vec<(usize, Applet, gpui::AnyElement)>,
+                items: Vec<(usize, Applet, bd_gui::ui::AnyElement)>,
             }
             let mut groups: Vec<IslandGroup> = Vec::new();
             for (index, applet) in self.layout.applets.iter().copied().enumerate() {
@@ -1682,7 +1694,7 @@ fn panel_options(
     reserve: bool,
     hidden: bool,
     cx: &App,
-) -> Option<gpui::WindowOptions> {
+) -> Option<bd_gui::ui::WindowOptions> {
     let floating = layout.presentation.is_floating();
     let thickness = if hidden {
         3.
@@ -1716,7 +1728,7 @@ fn panel_options(
     }
     if !hidden
         && floating
-        && let gpui::WindowKind::LayerShell(layer) = &mut options.kind
+        && let bd_gui::ui::WindowKind::LayerShell(layer) = &mut options.kind
     {
         if effective_reserve {
             layer.exclusive_zone = Some(px(panel_exclusive_zone(layout, true)));
@@ -1743,15 +1755,15 @@ fn panel_options(
             .map(|d| f32::from(d.bounds().size.width))
             .unwrap_or(800.);
         let width = (width - 24.).clamp(300., 920.);
-        options.window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds {
-            origin: gpui::point(px(0.), px(0.)),
-            size: gpui::size(px(width), px(thickness)),
+        options.window_bounds = Some(bd_gui::ui::WindowBounds::Windowed(bd_gui::ui::Bounds {
+            origin: bd_gui::ui::point(px(0.), px(0.)),
+            size: bd_gui::ui::size(px(width), px(thickness)),
         }));
-        if let gpui::WindowKind::LayerShell(layer) = &mut options.kind {
+        if let bd_gui::ui::WindowKind::LayerShell(layer) = &mut options.kind {
             layer.anchor = if layout.edge.bottom() {
-                gpui::layer_shell::Anchor::BOTTOM
+                bd_gui::ui::layer_shell::Anchor::BOTTOM
             } else {
-                gpui::layer_shell::Anchor::TOP
+                bd_gui::ui::layer_shell::Anchor::TOP
             };
         }
     }
@@ -2115,11 +2127,9 @@ pub fn open_launcher_with_mode(
     let mut options = AppWindowSpec::standard("org.babydragon.launcher.window")
         .unwrap()
         .options(cx, None);
-    options.window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(
-        None,
-        gpui::size(px(540.), px(460.)),
-        cx,
-    )));
+    options.window_bounds = Some(bd_gui::ui::WindowBounds::Windowed(
+        bd_gui::ui::Bounds::centered(None, bd_gui::ui::size(px(540.), px(460.)), cx),
+    ));
     let opening = cx.open_window(options, move |window, cx| {
         window.set_window_title("Baby Dragon applications");
         cx.new(|cx| {

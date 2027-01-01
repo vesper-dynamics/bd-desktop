@@ -1,5 +1,5 @@
 //! Desktop shell entry point. Ordinary read-only preview is the default.
-use gpui::App;
+use bd_gui::ui::App;
 fn main() {
     let mut command = std::env::args_os().skip(1);
     if command.next().is_some_and(|flag| flag == "--run-terminal") {
@@ -165,7 +165,7 @@ fn main() {
         std::process::exit(2);
     }
     bd_gui::application().run(move |cx: &mut App| {
-        bd_gui::start_theme_sync(cx, bd_gui::DesktopTheme::default(), theme);
+        bd_gui::start_theme_sync_with_preview(cx, theme);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()

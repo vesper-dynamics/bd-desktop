@@ -6,11 +6,11 @@ use crate::{
         store::{Review, Store},
     },
 };
+use bd_gui::ui::{Context, Entity, Window, div, prelude::*, px};
 use bd_gui::{
     ActionAvailability, ButtonVariant, Icon, Role, TextField, action_button, col, color,
     keyboard_group, note, row, tile, tile_title, toggle_row,
 };
-use gpui::{Context, Entity, Window, div, prelude::*, px};
 use std::rc::Rc;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -116,7 +116,7 @@ impl LayoutView {
         }
         cx.notify();
     }
-    fn applets(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn applets(&self, cx: &mut Context<Self>) -> bd_gui::ui::Div {
         if self.draft.presentation == Presentation::Split {
             return div().flex_1().min_h(px(0.)).child(
                 tile()
@@ -267,7 +267,7 @@ impl LayoutView {
                     ),
             )
     }
-    fn pins(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn pins(&self, cx: &mut Context<Self>) -> bd_gui::ui::Div {
         let query = self.search.read(cx).text().to_lowercase();
         let pins = &self.draft.pins;
         row()
@@ -392,7 +392,7 @@ impl LayoutView {
             )
     }
 }
-impl gpui::Render for LayoutView {
+impl bd_gui::ui::Render for LayoutView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dirty = self.unsaved();
         keyboard_group(col())

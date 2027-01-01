@@ -2,11 +2,11 @@
 //! selectable dates, relative date summary, and full keyboard navigation.
 use super::popover::{self, Origin};
 use crate::services::calendar::{month_grid, month_title, move_days, move_month, selected_summary};
+use bd_gui::ui::{Context, Window, WindowHandle, div, prelude::*, px};
 use bd_gui::{
     ActionAvailability, ButtonVariant, Role, action_button, col, color, keyboard_group, presence,
     row,
 };
-use gpui::{Context, Window, WindowHandle, div, prelude::*, px};
 use jiff::{Zoned, civil::Date};
 
 pub(super) struct Calendar {
@@ -14,7 +14,7 @@ pub(super) struct Calendar {
     pub(super) selected: Date,
     pub(super) panel_origin: Option<bool>,
     /// Held from the start in the shell, so Escape closes the popover.
-    pub(super) focus: Option<gpui::FocusHandle>,
+    pub(super) focus: Option<bd_gui::ui::FocusHandle>,
 }
 
 impl Calendar {
@@ -24,7 +24,12 @@ impl Calendar {
         cx.notify();
     }
 
-    fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn key(
+        &mut self,
+        event: &bd_gui::ui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if window.default_prevented() {
             return;
         }
@@ -50,7 +55,7 @@ impl Calendar {
     }
 }
 
-impl gpui::Render for Calendar {
+impl bd_gui::ui::Render for Calendar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let today = Zoned::now().date();
         let same_today = self.month.year() == today.year() && self.month.month() == today.month();
@@ -95,7 +100,7 @@ impl gpui::Render for Calendar {
                     .child(
                         div()
                             .text_size(px(16.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(bd_gui::ui::FontWeight::SEMIBOLD)
                             .child(month_title(self.month)),
                     )
                     .child(
@@ -149,7 +154,7 @@ impl gpui::Render for Calendar {
                     week_row = week_row.child(
                         div()
                             .id(cell_id)
-                            .role(gpui::Role::Button)
+                            .role(bd_gui::ui::A11yRole::Button)
                             .aria_label(selected_summary(date, today))
                             .tab_index(0)
                             .flex_1()
@@ -159,7 +164,7 @@ impl gpui::Render for Calendar {
                             .border_color(if is_selected {
                                 color(Role::Accent)
                             } else {
-                                gpui::transparent_black()
+                                bd_gui::ui::transparent_black()
                             })
                             .flex()
                             .items_center()
@@ -170,7 +175,7 @@ impl gpui::Render for Calendar {
                             .when(is_today, |el| {
                                 el.bg(color(Role::Focus))
                                     .text_color(color(Role::Accent))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(bd_gui::ui::FontWeight::SEMIBOLD)
                             })
                             .when(is_selected && !is_today, |el| el.bg(color(Role::Raised)))
                             .on_click(cx.listener(move |this, _, _, cx| {

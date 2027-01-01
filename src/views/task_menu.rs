@@ -7,11 +7,11 @@ use crate::{
     shell_control::{Action, ShellControl},
     taskbar::{TaskEntry, TaskWindow},
 };
+use bd_gui::ui::{Context, SharedString, WeakEntity, Window, WindowHandle, div, prelude::*, px};
 use bd_gui::{
     ActionAvailability, ButtonVariant, Icon, Role, action_button, card, col, color, icon_button,
     icon_view, keyboard_group, row, section_label,
 };
-use gpui::{Context, SharedString, WeakEntity, Window, WindowHandle, div, prelude::*, px};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -28,7 +28,7 @@ fn app_icon(icon: Option<&PathBuf>, size: f32) -> impl IntoElement {
         .items_center()
         .justify_center()
         .when_some(icon, |d, path| {
-            d.child(gpui::img(path.clone()).size(px(size)))
+            d.child(bd_gui::ui::img(path.clone()).size(px(size)))
         })
         .when(icon.is_none(), |d| {
             d.child(icon_view(Icon::Apps, size - 3., Role::Muted))
@@ -68,9 +68,9 @@ fn window_identity(win: &TaskWindow, icon: Option<&PathBuf>, caption: String) ->
                         .text_size(px(13.))
                         .truncate()
                         .font_weight(if win.active {
-                            gpui::FontWeight::SEMIBOLD
+                            bd_gui::ui::FontWeight::SEMIBOLD
                         } else {
-                            gpui::FontWeight::NORMAL
+                            bd_gui::ui::FontWeight::NORMAL
                         })
                         .child(SharedString::from(win.display_title())),
                 )
@@ -117,7 +117,7 @@ pub(super) struct TaskMenu {
     can_move_later: bool,
     can_pin: bool,
     mode: MenuMode,
-    focus: gpui::FocusHandle,
+    focus: bd_gui::ui::FocusHandle,
     pending_close: BTreeMap<String, Instant>,
     last_hover_contact: Instant,
 }
@@ -178,7 +178,7 @@ impl TaskMenu {
         } else if previous != self.entry.windows || before_pending != self.pending_close.len() {
             if previous.len() != self.entry.windows.len() {
                 let width = window.viewport_size().width;
-                window.resize(gpui::size(
+                window.resize(bd_gui::ui::size(
                     width,
                     px(picker_height(self.entry.windows.len())),
                 ));
@@ -200,7 +200,7 @@ impl TaskMenu {
         }
     }
 
-    fn render_picker(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_picker(&self, cx: &mut Context<Self>) -> bd_gui::ui::AnyElement {
         if self.entry.windows.is_empty() {
             let name = div()
                 .size_full()
@@ -245,7 +245,7 @@ impl TaskMenu {
             };
             let focus = div()
                 .id(("focus-group-member", index))
-                .role(gpui::Role::Button)
+                .role(bd_gui::ui::A11yRole::Button)
                 .aria_label(format!("Focus {title}"))
                 .flex_1()
                 .h_full()
@@ -272,7 +272,7 @@ impl TaskMenu {
                 });
             let close = div()
                 .id(("close-group-member", index))
-                .role(gpui::Role::Button)
+                .role(bd_gui::ui::A11yRole::Button)
                 .aria_label(format!("Close {title}"))
                 .flex_none()
                 .size(px(30.))
@@ -347,7 +347,7 @@ impl TaskMenu {
                             .min_w(px(0.))
                             .truncate()
                             .text_size(px(13.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(bd_gui::ui::FontWeight::SEMIBOLD)
                             .child(SharedString::from(self.entry.label.clone())),
                     )
                     .child(
@@ -360,7 +360,7 @@ impl TaskMenu {
     }
 }
 
-impl gpui::Render for TaskMenu {
+impl bd_gui::ui::Render for TaskMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.mode != MenuMode::Context {
             return self.render_picker(cx);
@@ -384,13 +384,13 @@ impl gpui::Render for TaskMenu {
                             .gap_2()
                             .items_center()
                             .when_some(self.icon.as_ref(), |d, path| {
-                                d.child(gpui::img(path.clone()).size(px(20.)))
+                                d.child(bd_gui::ui::img(path.clone()).size(px(20.)))
                             })
                             .child(
                                 div()
                                     .flex_1()
                                     .truncate()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(bd_gui::ui::FontWeight::SEMIBOLD)
                                     .child(SharedString::from(self.entry.label.clone())),
                             ),
                     )
@@ -491,9 +491,9 @@ impl gpui::Render for TaskMenu {
                                             div()
                                                 .truncate()
                                                 .font_weight(if active {
-                                                    gpui::FontWeight::SEMIBOLD
+                                                    bd_gui::ui::FontWeight::SEMIBOLD
                                                 } else {
-                                                    gpui::FontWeight::NORMAL
+                                                    bd_gui::ui::FontWeight::NORMAL
                                                 })
                                                 .child(SharedString::from(win.display_title())),
                                         )
@@ -919,10 +919,10 @@ impl TaskMenuSurface {
             }
         };
         let mut options = origin.options("org.babydragon.task-menu", width, height);
-        if let gpui::WindowKind::LayerShell(layer) = &mut options.kind {
+        if let bd_gui::ui::WindowKind::LayerShell(layer) = &mut options.kind {
             layer.keyboard_interactivity = match mode {
-                MenuMode::Picker => gpui::layer_shell::KeyboardInteractivity::Exclusive,
-                MenuMode::Hover => gpui::layer_shell::KeyboardInteractivity::None,
+                MenuMode::Picker => bd_gui::ui::layer_shell::KeyboardInteractivity::Exclusive,
+                MenuMode::Hover => bd_gui::ui::layer_shell::KeyboardInteractivity::None,
                 MenuMode::Context => layer.keyboard_interactivity,
             };
         }

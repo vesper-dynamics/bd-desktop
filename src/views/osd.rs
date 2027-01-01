@@ -5,10 +5,12 @@ use crate::{
     services::status::{Audio, AudioSample, Feedback, Handle},
     shell_control::{ControlSnapshot, MediaKey},
 };
+use bd_gui::ui::{
+    Context, Window, WindowHandle, WindowKind, div, layer_shell::Anchor, prelude::*, px,
+};
 use bd_gui::{
     Corner, DesktopRole, DesktopSurface, LogicalSize, Role, card, col, color, progress_bar, row,
 };
-use gpui::{Context, Window, WindowHandle, WindowKind, div, layer_shell::Anchor, prelude::*, px};
 use std::time::{Duration, Instant};
 
 const LIFETIME: Duration = Duration::from_millis(1600);
@@ -81,7 +83,7 @@ impl Tracker {
 struct Overlay {
     content: Content,
 }
-impl gpui::Render for Overlay {
+impl bd_gui::ui::Render for Overlay {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let content = match self.content {
             Content::Workspace(index) => col()
@@ -276,7 +278,7 @@ impl Surface {
     }
 }
 
-fn options(bottom_panel: bool) -> Option<gpui::WindowOptions> {
+fn options(bottom_panel: bool) -> Option<bd_gui::ui::WindowOptions> {
     let mut options = DesktopSurface::new(
         "org.babydragon.osd",
         DesktopRole::Notification {
@@ -382,7 +384,7 @@ mod tests {
         assert_eq!(layer.exclusive_zone, Some(px(0.)));
         assert_eq!(
             layer.keyboard_interactivity,
-            gpui::layer_shell::KeyboardInteractivity::None
+            bd_gui::ui::layer_shell::KeyboardInteractivity::None
         );
     }
 }

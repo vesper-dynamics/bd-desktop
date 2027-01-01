@@ -2,11 +2,11 @@
 //! and Do Not Disturb. Rendering alone cannot invoke actions.
 use super::popover::{self, Origin};
 use crate::notifications::{Action, Handle, Notice};
+use bd_gui::ui::{Context, Div, Window, WindowHandle, div, prelude::*, px};
 use bd_gui::{
     ActionAvailability, ButtonVariant, Corner, DesktopRole, DesktopSurface, LogicalSize, Role,
     action_button, card, col, color, keyboard_group, presence, row, section_label,
 };
-use gpui::{Context, Div, Window, WindowHandle, div, prelude::*, px};
 use std::time::{Duration, Instant};
 
 /// Longest a banner stays without being pointed at, unless it is critical.
@@ -33,7 +33,7 @@ enum Place {
     #[default]
     BottomCorner,
 }
-impl gpui::Render for Banner {
+impl bd_gui::ui::Render for Banner {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let card = notice_card(&self.notice, &self.service, true, self.clock_24h)
             .when(self.more > 0, |d| {
@@ -47,7 +47,7 @@ impl gpui::Render for Banner {
             .on_hover(cx.listener(|view, hovered: &bool, _, _| view.hovered = *hovered))
             // Only the card itself takes clicks, and none while it leaves.
             .child(
-                gpui::canvas(
+                bd_gui::ui::canvas(
                     |_, _, _| (),
                     |card, (), window, cx| {
                         if presence::is_open(window, cx) {
@@ -89,10 +89,10 @@ pub(super) struct HistoryView {
     bottom: bool,
     inline: bool,
     clock_24h: bool,
-    focus: gpui::FocusHandle,
+    focus: bd_gui::ui::FocusHandle,
     pub service: Handle,
 }
-impl gpui::Render for HistoryView {
+impl bd_gui::ui::Render for HistoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.service.snapshot();
         let dnd = snapshot.dnd;
@@ -156,7 +156,7 @@ impl gpui::Render for HistoryView {
                         .child(
                             div()
                                 .text_size(px(11.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_weight(bd_gui::ui::FontWeight::SEMIBOLD)
                                 .text_color(color(Role::Muted))
                                 .child(format!("{app} · {group_count}")),
                         )
@@ -215,7 +215,7 @@ impl gpui::Render for HistoryView {
                     )
                     .child(
                         div()
-                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .font_weight(bd_gui::ui::FontWeight::MEDIUM)
                             .child(h.notice.summary.clone()),
                     )
                     .when(!h.notice.body.is_empty(), |d| {
@@ -307,12 +307,12 @@ fn notice_card(
     service: &Handle,
     banner: bool,
     clock_24h: bool,
-) -> gpui::Stateful<Div> {
+) -> bd_gui::ui::Stateful<Div> {
     let id = notice.id;
     let revision = notice.revision;
     let invoke = |key: &str| {
         let (client, key) = (service.clone(), key.to_owned());
-        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+        move |_: &bd_gui::ui::ClickEvent, _: &mut Window, cx: &mut bd_gui::ui::App| {
             cx.stop_propagation();
             client.send(Action::Invoke {
                 id,
@@ -379,7 +379,7 @@ fn notice_card(
         .child(
             div()
                 .text_size(px(15.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(bd_gui::ui::FontWeight::SEMIBOLD)
                 .child(notice.summary.clone()),
         )
         .when(!notice.body.is_empty(), |d| {
@@ -602,8 +602,8 @@ impl Surfaces {
     }
 }
 
-fn banner_options(place: Place) -> Option<gpui::WindowOptions> {
-    use gpui::layer_shell::Anchor;
+fn banner_options(place: Place) -> Option<bd_gui::ui::WindowOptions> {
+    use bd_gui::ui::layer_shell::Anchor;
     let mut options = DesktopSurface::new(
         "org.babydragon.toast",
         DesktopRole::Notification {
@@ -618,8 +618,8 @@ fn banner_options(place: Place) -> Option<gpui::WindowOptions> {
     .ok()?
     .options(None)
     .ok()?;
-    options.window_background = gpui::WindowBackgroundAppearance::Transparent;
-    if let gpui::WindowKind::LayerShell(layer) = &mut options.kind {
+    options.window_background = bd_gui::ui::WindowBackgroundAppearance::Transparent;
+    if let bd_gui::ui::WindowKind::LayerShell(layer) = &mut options.kind {
         layer.margin = Some((px(12.), px(12.), px(12.), px(12.)));
         if place == Place::Clock {
             // Centred below the clock, wherever windows are allowed to go.

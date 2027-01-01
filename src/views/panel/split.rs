@@ -20,7 +20,7 @@ impl Panel {
         if !split {
             self.top_id = None;
             if let Some(handle) = self.top_window.take() {
-                let any: gpui::AnyWindowHandle = handle.into();
+                let any: bd_gui::ui::AnyWindowHandle = handle.into();
                 let _ = any.update(cx, |_, w, _| {
                     w.set_exclusive_zone(px(0.));
                     w.remove_window();
@@ -30,7 +30,7 @@ impl Panel {
         }
         let reserve = self.layout.reserve && !self.layout.auto_hide;
         if let Some(handle) = self.top_window {
-            let any: gpui::AnyWindowHandle = handle.into();
+            let any: bd_gui::ui::AnyWindowHandle = handle.into();
             if any
                 .update(cx, |_, w, _| {
                     w.set_exclusive_zone(px(if reserve { TOP_GAP + TOP_HEIGHT } else { 0. }))
@@ -82,9 +82,9 @@ impl Panel {
 
 /// Each split capsule contributes its actual painted bounds to the layer-shell
 /// input region. The blank space between islands remains usable by other windows.
-type IslandBounds = Rc<std::cell::RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>;
+type IslandBounds = Rc<std::cell::RefCell<Vec<bd_gui::ui::Bounds<bd_gui::ui::Pixels>>>>;
 
-fn split_capsule(bounds: &IslandBounds, content: impl IntoElement) -> gpui::Div {
+fn split_capsule(bounds: &IslandBounds, content: impl IntoElement) -> bd_gui::ui::Div {
     let collect = bounds.clone();
     let apply = bounds.clone();
     div()
@@ -101,7 +101,7 @@ fn split_capsule(bounds: &IslandBounds, content: impl IntoElement) -> gpui::Div 
         .gap_1()
         .child(content)
         .child(
-            gpui::canvas(
+            bd_gui::ui::canvas(
                 move |rect, _, _| collect.borrow_mut().push(rect),
                 move |_, (), window, _| window.set_input_region(Some(&apply.borrow())),
             )
@@ -228,7 +228,7 @@ impl Panel {
         let mut info = row().w_full().items_center().min_w(px(0.)).child(
             div()
                 .id("information-clock")
-                .role(gpui::Role::Button)
+                .role(bd_gui::ui::A11yRole::Button)
                 .aria_label("Date and time; open calendar")
                 .tab_index(0)
                 .flex_1()
@@ -244,22 +244,25 @@ impl Panel {
                 .hover(|d| d.bg(color(Role::Hover)))
                 .focus_visible(|d| d.border_2().border_color(color(Role::Accent)))
                 .child(div().truncate().text_size(px(12.)).child(clock_label))
-                .on_click(cx.listener(move |p, e: &gpui::ClickEvent, w, cx| {
+                .on_click(cx.listener(move |p, e: &bd_gui::ui::ClickEvent, w, cx| {
                     let origin = p.origin_at(
-                        gpui::point(w.viewport_size().width / 2., e.position().y),
+                        bd_gui::ui::point(w.viewport_size().width / 2., e.position().y),
                         w,
                         cx,
                     );
                     p.close_other_popovers(Some(PopoverSlot::Calendar), cx);
                     p.calendar.open(origin, cx);
                 }))
-                .on_key_down(cx.listener(|p, e: &gpui::KeyDownEvent, w, cx| {
+                .on_key_down(cx.listener(|p, e: &bd_gui::ui::KeyDownEvent, w, cx| {
                     if e.keystroke.key == "n"
                         && !e.is_held
                         && let Some(service) = p.notifications.clone()
                     {
-                        let origin =
-                            p.origin_at(gpui::point(w.viewport_size().width / 2., px(19.)), w, cx);
+                        let origin = p.origin_at(
+                            bd_gui::ui::point(w.viewport_size().width / 2., px(19.)),
+                            w,
+                            cx,
+                        );
                         p.close_other_popovers(Some(PopoverSlot::Notifications), cx);
                         p.notification_surfaces.open_history(&service, origin, cx);
                         w.prevent_default();
@@ -287,9 +290,12 @@ impl Panel {
                                 unread > 0,
                             )
                             .on_click(cx.listener(
-                                move |p, e: &gpui::ClickEvent, w, cx| {
+                                move |p, e: &bd_gui::ui::ClickEvent, w, cx| {
                                     let origin = p.origin_at(
-                                        gpui::point(w.viewport_size().width / 2., e.position().y),
+                                        bd_gui::ui::point(
+                                            w.viewport_size().width / 2.,
+                                            e.position().y,
+                                        ),
                                         w,
                                         cx,
                                     );
@@ -593,7 +599,7 @@ impl Panel {
     }
 }
 
-fn split_top_options(reserve: bool) -> Option<gpui::WindowOptions> {
+fn split_top_options(reserve: bool) -> Option<bd_gui::ui::WindowOptions> {
     let mut options = DesktopSurface::new(
         "org.babydragon.split-information",
         DesktopRole::Panel {
@@ -606,7 +612,7 @@ fn split_top_options(reserve: bool) -> Option<gpui::WindowOptions> {
     .options(None)
     .ok()?;
     options.window_background = WindowBackgroundAppearance::Transparent;
-    if let gpui::WindowKind::LayerShell(layer) = &mut options.kind {
+    if let bd_gui::ui::WindowKind::LayerShell(layer) = &mut options.kind {
         layer.margin = Some((px(TOP_GAP), px(12.), px(0.), px(12.)));
         layer.exclusive_zone = Some(px(if reserve { TOP_GAP + TOP_HEIGHT } else { 0. }));
     }

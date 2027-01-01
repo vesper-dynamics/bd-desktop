@@ -2,11 +2,11 @@
 //! network, model, or system effects. User explicitly pauses or erases history.
 use crate::activity_book::{now_ms, user_store};
 use bd_collaboration::book::{Book, BookEvent, BookStore, Observation, Service};
+use bd_gui::ui::{App, AppContext, Context, Entity, Window, div, prelude::*, px};
 use bd_gui::{
     ActionAvailability, AppWindowSpec, ButtonVariant, Role, TextField, action_button, col, color,
     keyboard_group, row,
 };
-use gpui::{App, AppContext, Context, Entity, Window, div, prelude::*, px};
 use std::time::Duration;
 
 struct BookView {
@@ -182,9 +182,12 @@ fn stamp(ms: u64) -> String {
         .unwrap_or_else(|_| "Time unknown".into())
 }
 impl BookView {
-    fn chrome(&self, w: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn chrome(&self, w: &Window, cx: &mut Context<Self>) -> bd_gui::ui::Div {
         use bd_gui::{Icon, drag_spacer, icon_button, icon_view, titlebar_shell};
-        let client = matches!(w.window_decorations(), gpui::Decorations::Client { .. });
+        let client = matches!(
+            w.window_decorations(),
+            bd_gui::ui::Decorations::Client { .. }
+        );
         titlebar_shell()
             .child(
                 icon_button("activity-menu", Icon::Menu, "More actions", self.menu_open).on_click(
@@ -202,14 +205,14 @@ impl BookView {
                     .child(icon_view(Icon::Review, 18., Role::Accent))
                     .child("Activity")
                     .when(client, |d| {
-                        d.on_mouse_down(gpui::MouseButton::Left, |e, w, _| {
+                        d.on_mouse_down(bd_gui::ui::MouseButton::Left, |e, w, _| {
                             if e.click_count == 2 {
                                 w.zoom_window()
                             } else {
                                 w.start_window_move()
                             }
                         })
-                        .on_mouse_down(gpui::MouseButton::Right, |e, w, _| {
+                        .on_mouse_down(bd_gui::ui::MouseButton::Right, |e, w, _| {
                             w.show_window_menu(e.position)
                         })
                     }),
@@ -278,7 +281,7 @@ impl BookView {
     }
 }
 
-impl gpui::Render for BookView {
+impl bd_gui::ui::Render for BookView {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.search.read(cx).text().to_lowercase();
         let matches: Vec<_> = self
@@ -441,7 +444,7 @@ impl gpui::Render for BookView {
             .flex_col()
             .bg(bd_gui::canvas_bg())
             .text_color(color(Role::Body))
-            .on_key_down(cx.listener(|v, e: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|v, e: &bd_gui::ui::KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" {
                     v.menu_open = false;
                     v.confirm_clear = false;
@@ -450,7 +453,7 @@ impl gpui::Render for BookView {
             }))
             .child(self.chrome(w, cx))
             .when(self.menu_open, |d| {
-                d.child(gpui::deferred(
+                d.child(bd_gui::ui::deferred(
                     div()
                         .absolute()
                         .left_0()
@@ -459,14 +462,14 @@ impl gpui::Render for BookView {
                         .bottom_0()
                         .occlude()
                         .on_mouse_down(
-                            gpui::MouseButton::Left,
+                            bd_gui::ui::MouseButton::Left,
                             cx.listener(|v, _, _, cx| {
                                 v.menu_open = false;
                                 cx.notify();
                             }),
                         ),
                 ))
-                .child(gpui::deferred(self.menu(can_write, cx)).with_priority(1))
+                .child(bd_gui::ui::deferred(self.menu(can_write, cx)).with_priority(1))
             })
             .child(body)
             .children(bd_gui::resize_grips(w))

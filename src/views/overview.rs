@@ -8,13 +8,13 @@ use crate::{
     live_tasks::TaskSnapshot,
     shell_control::{ControlSnapshot, ShellControl},
 };
+use bd_gui::ui::{
+    Context, FocusHandle, Window, WindowHandle, WindowKind, div,
+    layer_shell::KeyboardInteractivity, prelude::*, px,
+};
 use bd_gui::{
     ActionAvailability, ButtonVariant, DesktopRole, DesktopSurface, LogicalSize, Role,
     action_button, card, col, color, keyboard_group, row,
-};
-use gpui::{
-    Context, FocusHandle, Window, WindowHandle, WindowKind, div,
-    layer_shell::KeyboardInteractivity, prelude::*, px,
 };
 use std::time::{Duration, Instant};
 
@@ -115,7 +115,7 @@ impl View {
         map_width: f32,
         map_height: f32,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
+    ) -> bd_gui::ui::Stateful<bd_gui::ui::Div> {
         let index = workspace.index;
         let active = workspace.active;
         let available = if self.pending.is_some() {
@@ -126,7 +126,7 @@ impl View {
         let count = workspace.windows.len();
         let mut tile = card()
             .id(("overview-workspace", index))
-            .role(gpui::Role::Group)
+            .role(bd_gui::ui::A11yRole::Group)
             .aria_label(format!("Workspace {}", index + 1))
             .flex_1()
             .min_w(px(0.))
@@ -264,7 +264,7 @@ impl View {
         }
         tile
     }
-    fn schematic(&self, workspace: &Workspace, width: f32, height: f32) -> gpui::Div {
+    fn schematic(&self, workspace: &Workspace, width: f32, height: f32) -> bd_gui::ui::Div {
         let Some(output) = self.projection.output else {
             return div()
                 .h(px(height))
@@ -346,7 +346,7 @@ impl View {
             )
     }
 }
-impl gpui::Render for View {
+impl bd_gui::ui::Render for View {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = window.viewport_size();
         let map_width = (f32::from(size.width) / 2. - 36.).max(80.);
@@ -435,7 +435,7 @@ impl gpui::Render for View {
             .when(self.panel_origin.is_none(), |d| d.bg(bd_gui::canvas_bg()))
             .text_color(color(Role::Body))
             .id("workspace-overview-root")
-            .role(gpui::Role::Dialog)
+            .role(bd_gui::ui::A11yRole::Dialog)
             .aria_label("Workspace overview")
             .track_focus(&self.focus)
             .on_key_down(|event, w, cx| {
@@ -585,7 +585,10 @@ impl Surface {
         }
     }
 }
-fn options_at(output: Option<(i32, i32)>, origin: Option<Origin>) -> Option<gpui::WindowOptions> {
+fn options_at(
+    output: Option<(i32, i32)>,
+    origin: Option<Origin>,
+) -> Option<bd_gui::ui::WindowOptions> {
     let (w, h) = output.unwrap_or((1000, 700));
     let width = (w - 24).clamp(360, 1100) as f32;
     let height = (h - 24).clamp(360, 720) as f32;
@@ -612,7 +615,7 @@ fn overview_is_overlay_nonreserving_and_keyboard_scope() {
     let WindowKind::LayerShell(layer) = options.kind else {
         panic!("not layer shell")
     };
-    assert_eq!(layer.layer, gpui::layer_shell::Layer::Overlay);
+    assert_eq!(layer.layer, bd_gui::ui::layer_shell::Layer::Overlay);
     assert_eq!(layer.exclusive_zone, Some(px(0.)));
     assert_eq!(
         layer.keyboard_interactivity,

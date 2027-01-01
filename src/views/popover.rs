@@ -1,9 +1,9 @@
 //! Panel-origin geometry and restrained, one-shot presentation.
 //! All sizes and anchor offsets are logical pixels on the panel's output.
-use bd_gui::{Role, color, presence};
-use gpui::{
+use bd_gui::ui::{
     Animation, AnimationExt, App, IntoElement, Styled, Window, WindowHandle, div, prelude::*, px,
 };
+use bd_gui::{Role, color, presence};
 
 const GAP: f32 = 4.;
 const INSET: f32 = 8.;
@@ -43,7 +43,7 @@ impl Origin {
         reserve: bool,
         depth: f32,
         output: Option<(i32, i32)>,
-        position: gpui::Point<gpui::Pixels>,
+        position: bd_gui::ui::Point<bd_gui::ui::Pixels>,
         window: &Window,
         cx: &App,
     ) -> Self {
@@ -84,7 +84,7 @@ impl Origin {
         (width, height, left, margin)
     }
 
-    pub fn options(self, id: &str, width: f32, height: f32) -> gpui::WindowOptions {
+    pub fn options(self, id: &str, width: f32, height: f32) -> bd_gui::ui::WindowOptions {
         let (w, h, left, margin) = self.geometry(width, height);
         crate::settings_panel::layer_options(id, self.bottom, left, margin, w, h)
     }
@@ -109,14 +109,14 @@ pub(super) fn reveal(
     content: impl IntoElement,
     bottom: Option<bool>,
     dismiss: bool,
-) -> gpui::AnyElement {
+) -> bd_gui::ui::AnyElement {
     let Some(bottom) = bottom else {
         return content.into_any_element();
     };
     closing(dismiss)
         .child(surface(content).with_animation(
             "panel-popover-enter",
-            Animation::new(bd_gui::motion::ENTER).with_easing(gpui::ease_out_quint()),
+            Animation::new(bd_gui::motion::ENTER).with_easing(bd_gui::ui::ease_out_quint()),
             move |d, progress| d.top(px(slide(bottom) * (1. - progress))).opacity(progress),
         ))
         .into_any_element()
@@ -131,7 +131,7 @@ pub(super) fn present(
     escape: bool,
     window: &mut Window,
     cx: &mut App,
-) -> gpui::AnyElement {
+) -> bd_gui::ui::AnyElement {
     let Some(slide) = slide else {
         return content.into_any_element();
     };
@@ -145,14 +145,14 @@ pub(super) fn slide(bottom: bool) -> f32 {
 }
 
 /// Close the popover behind this handle, if there is one.
-pub(super) fn dismiss<V: gpui::Render>(handle: Option<WindowHandle<V>>, cx: &mut App) {
+pub(super) fn dismiss<V: bd_gui::ui::Render>(handle: Option<WindowHandle<V>>, cx: &mut App) {
     if let Some(handle) = handle {
         let _ = handle.update(cx, |_, window, cx| presence::dismiss(window, cx));
     }
 }
 
 /// Close an open popover or bring a leaving one back. False if it has gone.
-pub(super) fn toggle<V: gpui::Render>(handle: Option<WindowHandle<V>>, cx: &mut App) -> bool {
+pub(super) fn toggle<V: bd_gui::ui::Render>(handle: Option<WindowHandle<V>>, cx: &mut App) -> bool {
     handle.is_some_and(|handle| {
         handle
             .update(cx, |_, window, cx| {
@@ -167,7 +167,10 @@ pub(super) fn toggle<V: gpui::Render>(handle: Option<WindowHandle<V>>, cx: &mut 
 }
 
 /// Whether the popover behind this handle is there and staying.
-pub(super) fn is_open<V: gpui::Render>(handle: Option<WindowHandle<V>>, cx: &mut App) -> bool {
+pub(super) fn is_open<V: bd_gui::ui::Render>(
+    handle: Option<WindowHandle<V>>,
+    cx: &mut App,
+) -> bool {
     handle.is_some_and(|handle| {
         handle
             .update(cx, |_, window, cx| presence::is_open(window, cx))
@@ -175,7 +178,7 @@ pub(super) fn is_open<V: gpui::Render>(handle: Option<WindowHandle<V>>, cx: &mut
     })
 }
 
-fn surface(content: impl IntoElement) -> gpui::Div {
+fn surface(content: impl IntoElement) -> bd_gui::ui::Div {
     div()
         .relative()
         .size_full()
@@ -187,7 +190,7 @@ fn surface(content: impl IntoElement) -> gpui::Div {
         .child(content)
 }
 
-fn closing(dismiss: bool) -> gpui::Div {
+fn closing(dismiss: bool) -> bd_gui::ui::Div {
     div().size_full().overflow_hidden().when(dismiss, |d| {
         d.on_key_down(|event, window, cx| {
             if event.keystroke.key == "escape" && !window.default_prevented() {
@@ -202,7 +205,7 @@ fn closing(dismiss: bool) -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{WindowKind, layer_shell::Anchor};
+    use bd_gui::ui::{WindowKind, layer_shell::Anchor};
     #[test]
     fn edge_and_click_geometry_are_clamped() {
         let mut origin = Origin {

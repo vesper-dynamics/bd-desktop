@@ -1,14 +1,16 @@
 //! Bounded private tray view; each click produces one typed activation intent.
 use super::popover::Origin;
 use crate::services::tray::{Entry, Handle};
+use bd_gui::ui::{Context, Div, Window, WindowHandle, div, prelude::*, px};
 use bd_gui::{
     ActionAvailability, ButtonVariant, Role, action_button, col, color, keyboard_group, row,
     section_label,
 };
-use gpui::{Context, Div, Window, WindowHandle, div, prelude::*, px};
 fn icon(entry: &Entry) -> impl IntoElement {
     if let Some(path) = &entry.icon {
-        gpui::img(path.clone()).size(px(18.)).into_any_element()
+        bd_gui::ui::img(path.clone())
+            .size(px(18.))
+            .into_any_element()
     } else {
         div()
             .text_color(color(Role::Accent))
@@ -26,7 +28,7 @@ pub(super) fn strip(handle: &Handle, cx: &mut Context<super::panel::Panel>) -> D
         strip = strip.child(
             div()
                 .id(("tray-item", i))
-                .role(gpui::Role::Button)
+                .role(bd_gui::ui::A11yRole::Button)
                 .aria_label(item.title.clone())
                 .tab_index(0)
                 .w(px(28.))
@@ -69,7 +71,7 @@ struct TrayView {
     bottom: bool,
     service: Handle,
 }
-impl gpui::Render for TrayView {
+impl bd_gui::ui::Render for TrayView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.service.snapshot();
         let content = keyboard_group(col())
