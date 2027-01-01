@@ -294,7 +294,7 @@ display. Unit tests use a disposable bus and fake network/power/audio data.
 
 The theme button in the startbar opens a swatch chooser. Explicitly selecting
 a palette atomically saves the shared settings and updates watching GUI apps
-(bd-player, bd-mp3diags, Synweft and other updated bd-desktop instances).
+(bd-player, bd-mp3diags, bd-chat, bd-vcs and other updated bd-desktop instances).
 `nested-desktop shared bottom` follows the saved palette on startup.
 An explicit palette argument or `--theme` is an initial local preview, which
 does not rewrite the shared selection; future shared changes are still followed.

@@ -11,7 +11,8 @@ const APPS: [(&str, &str); 15] = [
     ("org.babydragon.launcher.window.desktop", "bd-desktop"),
     ("org.babydragon.activity.desktop", "bd-desktop"),
     ("org.babydragon.weft.desktop", "weft"),
-    ("org.babydragon.synweft.desktop", "synweft"),
+    ("org.babydragon.chat.desktop", "bd-chat"),
+    ("org.babydragon.vcs.desktop", "bd-vcs"),
     ("org.babydragon.player.desktop", "bd-player"),
     ("org.babydragon.video.desktop", "bd-video"),
     ("org.babydragon.convert.desktop", "bd-convert"),
@@ -21,7 +22,6 @@ const APPS: [(&str, &str); 15] = [
     ("org.babydragon.monitor.desktop", "bd-monitor"),
     ("org.babydragon.viewer.desktop", "bd-viewer"),
     ("org.babydragon.settings.desktop", "bd-settings"),
-    ("org.babydragon.notes.desktop", "bd-notes"),
     ("org.babydragon.edit.desktop", "bd-edit"),
 ];
 
