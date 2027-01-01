@@ -14,6 +14,9 @@ Updated 2026-12-31.
   The bell stays while something is unread and opens history. See `scripts/notification-smoke`.
 - Quick settings, calendar, notifications and app search leave the way they came,
   through `bd_gui::presence`. They hold the keyboard only until they start to leave.
+- Hovering the dock shows a card above it for every app; see `scripts/dock-preview-smoke`.
+- `bd-desktop --run-terminal [COMMAND]` opens the preferred terminal
+  (`src/default_terminal.rs`). Super+Enter and apps needing a terminal use it.
 - The gear opens Settings beneath itself. The network row, sound arrow and "All
   settings" grow quick settings into Settings. Back or Escape shrinks it; the
   detach button or a header drag makes it a window. See "Growing Settings" in

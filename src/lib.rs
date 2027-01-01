@@ -4,6 +4,7 @@
 mod activity_book;
 pub mod attention;
 pub mod catalog;
+pub mod default_terminal;
 pub mod live_tasks;
 pub mod notifications;
 mod panel_layout;

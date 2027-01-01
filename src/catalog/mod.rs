@@ -150,18 +150,8 @@ pub fn discover_with_terminal(roots: &[PathBuf], terminal: Option<&TerminalComma
     catalog
 }
 
-/// Parse a single entry. Hidden entries and non-application types are omitted.
-pub fn parse_entry(id: &str, source: &Path, content: &str) -> Option<Application> {
-    parse_entry_with_terminal(id, source, content, None)
-}
-
-/// Parse a single entry with an optional configured terminal wrapper.
-pub fn parse_entry_with_terminal(
-    id: &str,
-    source: &Path,
-    content: &str,
-    terminal: Option<&TerminalCommand>,
-) -> Option<Application> {
+/// The first value of every key in a Desktop Entry's main section.
+fn fields(content: &str) -> BTreeMap<&str, &str> {
     let mut fields = BTreeMap::new();
     let mut in_entry = false;
     for line in content.lines() {
@@ -180,6 +170,30 @@ pub fn parse_entry_with_terminal(
             fields.entry(key).or_insert(value);
         }
     }
+    fields
+}
+
+/// One value of an entry's main section, for keys an [`Application`] leaves out.
+pub fn entry_value(source: &Path, key: &str) -> Option<String> {
+    let mut content = String::new();
+    let file = fs::File::open(source).ok()?;
+    file.take(MAX_BYTES).read_to_string(&mut content).ok()?;
+    fields(&content).get(key).copied().and_then(decode)
+}
+
+/// Parse a single entry. Hidden entries and non-application types are omitted.
+pub fn parse_entry(id: &str, source: &Path, content: &str) -> Option<Application> {
+    parse_entry_with_terminal(id, source, content, None)
+}
+
+/// Parse a single entry with an optional configured terminal wrapper.
+pub fn parse_entry_with_terminal(
+    id: &str,
+    source: &Path,
+    content: &str,
+    terminal: Option<&TerminalCommand>,
+) -> Option<Application> {
+    let fields = fields(content);
     let get = |key: &str| fields.get(key).copied();
     if get("Type") != Some("Application")
         || get("Hidden") == Some("true")
@@ -297,7 +311,8 @@ fn decode_search_list(value: &str) -> Option<String> {
     }
     Some(result.trim().to_owned())
 }
-fn executable_exists(name: &str) -> bool {
+/// Whether this program name or absolute path can be run.
+pub fn executable_exists(name: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
     let executable = |path: &Path| {
         fs::metadata(path)

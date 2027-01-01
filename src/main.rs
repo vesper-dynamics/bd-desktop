@@ -1,6 +1,12 @@
 //! Desktop shell entry point. Ordinary read-only preview is the default.
 use gpui::App;
 fn main() {
+    let mut command = std::env::args_os().skip(1);
+    if command.next().is_some_and(|flag| flag == "--run-terminal") {
+        let error = bd_desktop::default_terminal::run(command.collect());
+        eprintln!("Could not open a terminal: {error}");
+        std::process::exit(1);
+    }
     let raw: Vec<_> = std::env::args().skip(1).collect();
     let mut args = Vec::new();
     let mut terminal_program = None;
@@ -66,7 +72,7 @@ fn main() {
         });
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "bd-desktop [--activity-book | --activity-book-preview | --activity-context | --attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a passive wallpaper layer using the shared approved image, or the themed fallback. --single-enter opts into direct Enter launch. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --split selects the four-area Split presentation for this launch without saving it; newly selected Split uses non-reserving window dodge unless --reserve is also given. --panel-edge top|bottom overrides the saved startbar position for legacy layouts. --panel-default-edge top|bottom and --panel-default-reserve provide fallback layout defaults; saved panel.json otherwise wins. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --media-controls opts in to the private-session bd-player Now Playing strip. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
+            "bd-desktop [--activity-book | --activity-book-preview | --activity-context | --attention-preview | --launcher | --panel [--reserve] [--background] [--live-tasks]] [--single-enter]\nDefault: synthetic application preview with launch disabled. --attention-preview shows model-free switching, compact context and shared functional views. --launcher opens the real installed-app browser in a normal window. --panel explicitly requests a Wayland panel; --reserve explicitly reserves space, --background explicitly adds a passive wallpaper layer using the shared approved image, or the themed fallback. --single-enter opts into direct Enter launch. --run-terminal [COMMAND [ARG...]] becomes the preferred terminal of xdg-terminals.list, or Ember or Foot. --terminal-program PATH [--terminal-arg ARG] configures Terminal=true entries. --split selects the four-area Split presentation for this launch without saving it; newly selected Split uses non-reserving window dodge unless --reserve is also given. --panel-edge top|bottom overrides the saved startbar position for legacy layouts. --panel-default-edge top|bottom and --panel-default-reserve provide fallback layout defaults; saved panel.json otherwise wins. --notifications opts in to the private Baby Dragon session bus. --tray opts in to private tray. --media-controls opts in to the private-session bd-player Now Playing strip. --system-status opts in to read-only host status; --audio-controls additionally enables deliberate shared audio changes."
         );
         println!(
             "--theme NAME selects a color palette: {}",
