@@ -1,4 +1,5 @@
-//! Taskbar hover metadata preview, grouped window picker, and right-click context menu.
+//! Taskbar hover preview, grouped window picker, and right-click context menu.
+//! All are surfaces beside the bar: anything drawn inside it would be cut off.
 //! Displays accurate compositor metadata (never fake thumbnails) and routes all window
 //! operations through typed [`crate::shell_control::Action`] requests.
 use super::popover::Origin;
@@ -16,18 +17,6 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-
-/// Hover tooltip showing accurate window metadata for a unified taskbar entry.
-pub(super) struct TaskTooltip {
-    entry: TaskEntry,
-    icon: Option<PathBuf>,
-}
-
-impl TaskTooltip {
-    pub(super) fn new(entry: TaskEntry, icon: Option<PathBuf>) -> Self {
-        Self { entry, icon }
-    }
-}
 
 /// Every preview is actual window metadata. Application icons identify the
 /// source; no desktop screenshot, fake thumbnail or synthetic window content.
@@ -99,83 +88,6 @@ fn window_identity(win: &TaskWindow, icon: Option<&PathBuf>, caption: String) ->
         )
 }
 
-impl gpui::Render for TaskTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let count = self.entry.windows.len();
-        let mut root = col()
-            .w(px(300.))
-            .p_2()
-            .gap_1()
-            .rounded(px(12.))
-            .border_1()
-            .border_color(color(Role::Border))
-            .bg(color(Role::Panel))
-            .text_color(color(Role::Body));
-        if count == 0 {
-            return root.child(
-                row()
-                    .child(app_icon(self.icon.as_ref(), 25.))
-                    .child(
-                        div()
-                            .min_w(px(0.))
-                            .flex_1()
-                            .truncate()
-                            .child(SharedString::from(self.entry.label.clone())),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(color(Role::Muted))
-                            .child("Pinned"),
-                    ),
-            );
-        }
-        if count > 1 {
-            root = root.child(
-                div()
-                    .px_2()
-                    .text_size(px(12.))
-                    .text_color(color(Role::Muted))
-                    .truncate()
-                    .child(SharedString::from(self.entry.label.clone())),
-            );
-        }
-        for win in self.entry.windows.iter().take(5) {
-            root = root.child(
-                div()
-                    .p_2()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(
-                        color(if win.active {
-                            Role::Accent
-                        } else {
-                            Role::Border
-                        })
-                        .opacity(0.4),
-                    )
-                    .when(win.active, |d| d.bg(color(Role::Focus)))
-                    .when(!win.active, |d| d.bg(color(Role::Raised)))
-                    .child(window_identity(
-                        win,
-                        self.icon.as_ref(),
-                        window_caption(win, None),
-                    )),
-            );
-        }
-        if count > 5 {
-            root = root.child(
-                div()
-                    .px_2()
-                    .text_size(px(11.))
-                    .text_color(color(Role::Muted))
-                    .child(format!("{} more · click to choose", count - 5)),
-            );
-        }
-        root
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MenuMode {
     Context,
@@ -184,6 +96,11 @@ enum MenuMode {
 }
 
 const PICKER_WIDTH: f32 = 352.;
+/// Only a name, for an app with no window to show.
+fn name_size(label: &str) -> (f32, f32) {
+    let width = label.chars().count() as f32 * 8. + 40.;
+    (width.clamp(96., PICKER_WIDTH), 40.)
+}
 fn picker_height(count: usize) -> f32 {
     // Compact for two windows, with bounded scroll for larger groups.
     48. + (count.clamp(1, 6) as f32) * 57.
@@ -230,6 +147,9 @@ impl TaskMenu {
                 window.remove_window();
                 return true;
             }
+        }
+        if self.entry.windows.is_empty() {
+            return false;
         }
         let previous = self.entry.windows.clone();
         let before_pending = self.pending_close.len();
@@ -281,6 +201,19 @@ impl TaskMenu {
     }
 
     fn render_picker(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.entry.windows.is_empty() {
+            let name = div()
+                .size_full()
+                .px_3()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(color(Role::Body))
+                .child(div().truncate().child(self.entry.label.clone()));
+            return super::popover::reveal(name, Some(self.origin.bottom), false)
+                .into_any_element();
+        }
         let snapshot = self
             .control
             .as_ref()
@@ -980,6 +913,7 @@ impl TaskMenuSurface {
                 370.,
                 (205. + (entry.windows.len().min(4) as f32) * 112.).min(540.),
             ),
+            _ if entry.windows.is_empty() => name_size(&entry.label),
             MenuMode::Picker | MenuMode::Hover => {
                 (PICKER_WIDTH, picker_height(entry.windows.len()))
             }

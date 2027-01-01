@@ -4,11 +4,7 @@ pub(super) mod settings_launch;
 mod split;
 /// Where something hanging below the clock island starts.
 pub(super) const BELOW_CLOCK: f32 = split::TOP_GAP + split::TOP_HEIGHT + 6.;
-use super::{
-    LauncherView,
-    popover::Origin,
-    task_menu::{TaskMenuSurface, TaskTooltip},
-};
+use super::{LauncherView, popover::Origin, task_menu::TaskMenuSurface};
 use crate::catalog::{Application, Catalog, IconResolver, LaunchSpec, xdg_roots};
 use crate::panel_layout::{
     Applet, Layout, MAX_PINS, Placement, Presentation,
@@ -878,11 +874,9 @@ impl Panel {
         let interactive =
             !matches!(intent, ClickIntent::None) || running || entry.desktop_id.is_some();
 
-        let tooltip_entry = entry.clone();
-        let tooltip_icon = icon.clone();
+        let hint = entry.label.clone();
         let hover_entry = entry.clone();
         let hover_icon = icon.clone();
-        let grouped_preview = count > 1 && control_available;
         let menu_entry = entry.clone();
         let menu_icon = icon.clone();
         let menu_entry_click = entry.clone();
@@ -1015,13 +1009,10 @@ impl Panel {
                         ),
                 )
             })
-            .when(!grouped_preview, |d| {
-                d.tooltip(move |_, cx| {
-                    cx.new(|_| TaskTooltip::new(tooltip_entry.clone(), tooltip_icon.clone()))
-                        .into()
-                })
+            .when(!control_available, |d| {
+                d.tooltip(move |_, cx| cx.new(|_| super::hint::Hint::new(hint.clone())).into())
             })
-            .when(grouped_preview, |d| {
+            .when(control_available, |d| {
                 let leave_key = hover_entry.key.clone();
                 let exit_key = leave_key.clone();
                 d.on_mouse_move(cx.listener(

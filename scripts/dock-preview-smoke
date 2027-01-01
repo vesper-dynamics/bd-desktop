@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Hovering the dock shows a whole preview above it, for none, one or several windows."""
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bd-testkit"))
+from bd_testkit import run
+
+
+def test(kit):
+    kit.settings(theme="dragon")
+    for app in ("Pinned", "single", "group"):
+        kit.app_entry(app, "foot")
+    # The daily session: Split over a saved layout that reserves space.
+    kit.settings("panel.json", version=1, edge="bottom", presentation="islands", reserve=True,
+                 applets=["applications", "pins", "tasks", "notifications", "status", "clock"], pins=["Pinned.desktop"],
+                 workspaces=1, auto_hide=False, clock_24h=False, clock_date="none", rounded=True)
+    desktop = kit.desktop(shell=[kit.programs["bd-desktop"], "--split", "--panel", "--panel-default-reserve",
+                                 "--live-tasks", "--panel-default-edge", "bottom"])
+    desktop.wait(lambda s: s["mapped_panels"], "the bars")
+    for count, app in enumerate(("single", "group", "group"), 1):
+        desktop.app("foot", "-a", app, "sleep", "80")
+        desktop.windows(count)
+    dock = max(desktop.state()["panel_rects"], key=lambda r: r["y"])
+    y, rest = dock["y"] + dock["height"] // 2, desktop.state()["mapped_layers"]
+    away = (40, 700)
+    desktop.move(*away)
+    plain = desktop.image("rest")
+
+    def changed(name):
+        """The box of what the hover added above the dock, and the rows of it inside the bar."""
+        from PIL import ImageChops
+        seen = ImageChops.difference(plain.convert("RGB"), desktop.image(name).convert("RGB"))
+        return seen.crop((0, 60, desktop.width, dock["y"] - 1)).getbbox()
+
+    heights = {}
+    for x in range(int(desktop.width / 2) - 110, int(desktop.width / 2) + 110, 20):
+        desktop.move(*away)
+        desktop.wait(lambda s: s["mapped_layers"] == rest, "the last preview to leave")
+        desktop.move(x, y)
+        desktop.move(x + 1, y)
+        time.sleep(0.6)
+        state = desktop.state()
+        assert not state["exclusive_layer_focused"], "a preview must not take the keyboard"
+        if state["mapped_layers"] == rest + 1 and (box := changed(f"hover-{x}")):
+            assert box[3] + 60 <= dock["y"], "a preview must end above the dock"
+            heights[box[3] - box[1]] = x
+    assert len(heights) == 3, f"expected a name, one window and a group, saw {heights}"
+    name, one, group = sorted(heights)
+    assert name < 45 and 95 < one < 110 and 150 < group < 170, heights
+
+    # Clicking the app still works, and ends its preview.
+    desktop.move(heights[one], y)
+    desktop.move(heights[one] + 1, y)
+    desktop.wait(lambda s: s["mapped_layers"] == rest + 1, "the single preview")
+    desktop.click(heights[one] + 1, y)
+    desktop.wait(lambda s: s["mapped_layers"] == rest, "the preview to end on a click")
+    desktop.wait(lambda s: next(w for w in s["windows"] if w["geometry"]["x"] == 0)["active"], "its window in front")
+
+
+run(test, {"bd-desktop": ["bd-desktop"]})
