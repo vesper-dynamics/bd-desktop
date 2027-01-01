@@ -7,7 +7,7 @@ publish = false
 description = "Baby Dragon desktop shell on the shared GPUI foundation"
 
 [dependencies]
-bd-theme = { version = "=0.5.0-dev", path = "../bd-theme", features = ["settings"] }
+bd-theme = { version = "=0.5.0-dev", path = "../bd-theme", features = ["settings", "wallpaper"] }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 libc = "=0.2.192"
 smallvec = "1"
