@@ -51,7 +51,7 @@ impl bd_gui::ui::Render for Banner {
                     |_, _, _| (),
                     |card, (), window, cx| {
                         if presence::is_open(window, cx) {
-                            window.set_input_region(Some(&[card]));
+                            bd_gui::runtime::set_input_bounds(window, &[card]);
                         }
                     },
                 )
@@ -569,8 +569,12 @@ impl Surfaces {
         } else {
             560.
         };
-        let mut options = origin.options("org.babydragon.notifications", 460., height);
-        crate::settings_panel::take_keyboard(&mut options);
+        let options = origin.options_with_keyboard(
+            "org.babydragon.notifications",
+            460.,
+            height,
+            bd_gui::LayerKeyboard::Exclusive,
+        );
         let service = service.clone();
         let clock_24h = self.clock_24h;
         self.opening_history = true;
@@ -603,30 +607,36 @@ impl Surfaces {
 }
 
 fn banner_options(place: Place) -> Option<bd_gui::ui::WindowOptions> {
-    use bd_gui::ui::layer_shell::Anchor;
-    let mut options = DesktopSurface::new(
-        "org.babydragon.toast",
-        DesktopRole::Notification {
-            corner: if place == Place::BottomCorner {
-                Corner::BottomRight
-            } else {
-                Corner::TopRight
+    let size = LogicalSize::new(BANNER_SIZE.0, BANNER_SIZE.1).ok()?;
+    let surface = if place == Place::Clock {
+        // Centred below the clock, wherever windows are allowed to go.
+        DesktopSurface::new(
+            "org.babydragon.toast",
+            DesktopRole::EdgeOverlay {
+                edge: bd_gui::Edge::Top,
+                margin: super::panel::BELOW_CLOCK,
+                size,
             },
-            size: LogicalSize::new(BANNER_SIZE.0, BANNER_SIZE.1).ok()?,
-        },
-    )
-    .ok()?
-    .options(None)
-    .ok()?;
-    options.window_background = bd_gui::ui::WindowBackgroundAppearance::Transparent;
-    if let bd_gui::ui::WindowKind::LayerShell(layer) = &mut options.kind {
-        layer.margin = Some((px(12.), px(12.), px(12.), px(12.)));
-        if place == Place::Clock {
-            // Centred below the clock, wherever windows are allowed to go.
-            layer.anchor = Anchor::TOP;
-            layer.exclusive_zone = Some(px(-1.));
-            layer.margin = Some((px(super::panel::BELOW_CLOCK), px(0.), px(0.), px(0.)));
-        }
-    }
-    Some(options)
+        )
+        .ok()?
+        .transparent(true)
+        .exclusive_zone(-1.)
+        .ok()?
+    } else {
+        DesktopSurface::new(
+            "org.babydragon.toast",
+            DesktopRole::Notification {
+                corner: if place == Place::BottomCorner {
+                    Corner::BottomRight
+                } else {
+                    Corner::TopRight
+                },
+                size,
+            },
+        )
+        .ok()?
+        .transparent(true)
+        .margins(bd_gui::LayerMargins::new(12., 12., 12., 12.).ok()?)
+    };
+    surface.options(None).ok()
 }

@@ -258,8 +258,12 @@ impl CalendarSurface {
         if popover::toggle(self.handle, cx) {
             return;
         }
-        let mut options = origin.options("org.babydragon.calendar", 360., 390.);
-        crate::settings_panel::take_keyboard(&mut options);
+        let options = origin.options_with_keyboard(
+            "org.babydragon.calendar",
+            360.,
+            390.,
+            bd_gui::LayerKeyboard::Exclusive,
+        );
         self.opening = true;
         let opening = cx.open_window(options, move |window, cx| {
             let today = Zoned::now().date();

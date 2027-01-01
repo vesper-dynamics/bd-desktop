@@ -563,8 +563,12 @@ impl StatusSurface {
         cx: &mut Context<super::panel::Panel>,
     ) {
         let (width, height) = popover_size(notifications.is_some(), control.as_ref());
-        let mut options = origin.options("org.babydragon.status", width, height);
-        crate::settings_panel::take_keyboard(&mut options);
+        let options = origin.options_with_keyboard(
+            "org.babydragon.status",
+            width,
+            height,
+            bd_gui::LayerKeyboard::Exclusive,
+        );
         let panel = cx.entity().downgrade();
         self.active = Some(section);
         let service = service.clone();

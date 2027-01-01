@@ -12,8 +12,7 @@ use crate::panel_layout::{
 };
 use crate::taskbar::{ClickIntent, TaskEntry, build_entries, reorder_keys};
 use bd_gui::ui::{
-    App, Context, MouseButton, SharedString, Window, WindowBackgroundAppearance, WindowHandle, div,
-    prelude::*, px,
+    App, Context, MouseButton, SharedString, Window, WindowHandle, div, prelude::*, px,
 };
 use bd_gui::{
     ActionAvailability, AppWindowSpec, ButtonVariant, DesktopRole, DesktopSurface, Edge, Role,
@@ -788,14 +787,16 @@ impl Panel {
         } else {
             460.
         };
-        let mut options = origin.options("org.babydragon.launcher", 540., height);
-        // Opening the search palette is an explicit request to type now.
-        // Unlike passive panels, this temporary overlay owns keyboard focus;
-        // the compositor restores the previous workspace focus when it closes.
-        if split && let bd_gui::ui::WindowKind::LayerShell(layer) = &mut options.kind {
-            layer.keyboard_interactivity =
-                bd_gui::ui::layer_shell::KeyboardInteractivity::Exclusive;
-        }
+        let options = origin.options_with_keyboard(
+            "org.babydragon.launcher",
+            540.,
+            height,
+            if split {
+                bd_gui::LayerKeyboard::Exclusive
+            } else {
+                bd_gui::LayerKeyboard::OnDemand
+            },
+        );
         self.opening = true;
         let panel = cx.entity().downgrade();
         let opening = cx.open_window(options, move |window, cx| {
@@ -1704,34 +1705,41 @@ fn panel_options(
         44.
     };
     let effective_reserve = reserve && !layout.auto_hide && !hidden;
-    let mut options = DesktopSurface::new(
-        if layout.presentation == Presentation::Split {
-            "org.babydragon.split-dock"
-        } else {
-            "org.babydragon.panel"
-        },
+    let edge = if layout.presentation == Presentation::Split || layout.edge.bottom() {
+        Edge::Bottom
+    } else {
+        Edge::Top
+    };
+    let namespace = if layout.presentation == Presentation::Split {
+        "org.babydragon.split-dock"
+    } else {
+        "org.babydragon.panel"
+    };
+    let role = if layout.presentation == Presentation::Dock && !hidden {
+        let width = bd_gui::runtime::primary_display(cx)
+            .map(|d| d.logical_size.width())
+            .unwrap_or(800.);
+        let width = (width - 24.).clamp(300., 920.);
+        DesktopRole::Dock {
+            edge,
+            size: bd_gui::LogicalSize::new(width, thickness).ok()?,
+            reserve_space: effective_reserve,
+        }
+    } else {
         DesktopRole::Panel {
-            edge: if layout.presentation == Presentation::Split || layout.edge.bottom() {
-                Edge::Bottom
-            } else {
-                Edge::Top
-            },
+            edge,
             thickness,
             reserve_space: effective_reserve,
-        },
-    )
-    .ok()?
-    .options(None)
-    .ok()?;
-    if hidden || floating || layout.uses_rounded_glass() {
-        options.window_background = WindowBackgroundAppearance::Transparent;
-    }
-    if !hidden
-        && floating
-        && let bd_gui::ui::WindowKind::LayerShell(layer) = &mut options.kind
-    {
+        }
+    };
+    let mut surface = DesktopSurface::new(namespace, role)
+        .ok()?
+        .transparent(hidden || floating || layout.uses_rounded_glass());
+    if !hidden && floating {
         if effective_reserve {
-            layer.exclusive_zone = Some(px(panel_exclusive_zone(layout, true)));
+            surface = surface
+                .exclusive_zone(panel_exclusive_zone(layout, true))
+                .ok()?;
         }
         let side = if matches!(
             layout.presentation,
@@ -1741,33 +1749,14 @@ fn panel_options(
         } else {
             0.
         };
-        layer.margin = Some(
-            if layout.presentation == Presentation::Split || layout.edge.bottom() {
-                (px(0.), px(side), px(8.), px(side))
-            } else {
-                (px(8.), px(side), px(0.), px(side))
-            },
-        );
+        let margins = if edge == Edge::Bottom {
+            bd_gui::LayerMargins::new(0., side, 8., side).ok()?
+        } else {
+            bd_gui::LayerMargins::new(8., side, 0., side).ok()?
+        };
+        surface = surface.margins(margins);
     }
-    if layout.presentation == Presentation::Dock && !hidden {
-        let width = cx
-            .primary_display()
-            .map(|d| f32::from(d.bounds().size.width))
-            .unwrap_or(800.);
-        let width = (width - 24.).clamp(300., 920.);
-        options.window_bounds = Some(bd_gui::ui::WindowBounds::Windowed(bd_gui::ui::Bounds {
-            origin: bd_gui::ui::point(px(0.), px(0.)),
-            size: bd_gui::ui::size(px(width), px(thickness)),
-        }));
-        if let bd_gui::ui::WindowKind::LayerShell(layer) = &mut options.kind {
-            layer.anchor = if layout.edge.bottom() {
-                bd_gui::ui::layer_shell::Anchor::BOTTOM
-            } else {
-                bd_gui::ui::layer_shell::Anchor::TOP
-            };
-        }
-    }
-    Some(options)
+    surface.options(None).ok()
 }
 /// Ordinary preview window over synthetic applications. It cannot launch processes.
 pub fn open_preview(cx: &mut App) {

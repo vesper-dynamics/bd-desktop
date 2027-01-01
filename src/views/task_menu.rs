@@ -918,14 +918,13 @@ impl TaskMenuSurface {
                 (PICKER_WIDTH, picker_height(entry.windows.len()))
             }
         };
-        let mut options = origin.options("org.babydragon.task-menu", width, height);
-        if let bd_gui::ui::WindowKind::LayerShell(layer) = &mut options.kind {
-            layer.keyboard_interactivity = match mode {
-                MenuMode::Picker => bd_gui::ui::layer_shell::KeyboardInteractivity::Exclusive,
-                MenuMode::Hover => bd_gui::ui::layer_shell::KeyboardInteractivity::None,
-                MenuMode::Context => layer.keyboard_interactivity,
-            };
-        }
+        let keyboard = match mode {
+            MenuMode::Picker => bd_gui::LayerKeyboard::Exclusive,
+            MenuMode::Hover => bd_gui::LayerKeyboard::None,
+            MenuMode::Context => bd_gui::LayerKeyboard::OnDemand,
+        };
+        let options =
+            origin.options_with_keyboard("org.babydragon.task-menu", width, height, keyboard);
         let panel = cx.entity().downgrade();
         self.active = Some(identity);
         self.opening = true;

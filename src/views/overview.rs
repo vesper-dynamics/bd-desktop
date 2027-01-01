@@ -8,10 +8,7 @@ use crate::{
     live_tasks::TaskSnapshot,
     shell_control::{ControlSnapshot, ShellControl},
 };
-use bd_gui::ui::{
-    Context, FocusHandle, Window, WindowHandle, WindowKind, div,
-    layer_shell::KeyboardInteractivity, prelude::*, px,
-};
+use bd_gui::ui::{Context, FocusHandle, Window, WindowHandle, div, prelude::*, px};
 use bd_gui::{
     ActionAvailability, ButtonVariant, DesktopRole, DesktopSurface, LogicalSize, Role,
     action_button, card, col, color, keyboard_group, row,
@@ -592,25 +589,28 @@ fn options_at(
     let (w, h) = output.unwrap_or((1000, 700));
     let width = (w - 24).clamp(360, 1100) as f32;
     let height = (h - 24).clamp(360, 720) as f32;
-    let mut options = if let Some(origin) = origin {
-        origin.options("org.babydragon.overview", width, height)
+    if let Some(origin) = origin {
+        Some(origin.options_with_keyboard(
+            "org.babydragon.overview",
+            width,
+            height,
+            bd_gui::LayerKeyboard::Exclusive,
+        ))
     } else {
         DesktopSurface::new(
             "org.babydragon.overview",
             DesktopRole::Launcher(LogicalSize::new(width, height).ok()?),
         )
         .ok()?
+        .keyboard(bd_gui::LayerKeyboard::Exclusive)
         .options(None)
-        .ok()?
-    };
-    if let WindowKind::LayerShell(layer) = &mut options.kind {
-        layer.keyboard_interactivity = KeyboardInteractivity::Exclusive;
+        .ok()
     }
-    Some(options)
 }
 
 #[test]
 fn overview_is_overlay_nonreserving_and_keyboard_scope() {
+    use bd_gui::ui::{WindowKind, layer_shell::KeyboardInteractivity};
     let options = options_at(Some((1280, 800)), None).unwrap();
     let WindowKind::LayerShell(layer) = options.kind else {
         panic!("not layer shell")

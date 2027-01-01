@@ -5,12 +5,8 @@ use crate::{
     services::status::{Audio, AudioSample, Feedback, Handle},
     shell_control::{ControlSnapshot, MediaKey},
 };
-use bd_gui::ui::{
-    Context, Window, WindowHandle, WindowKind, div, layer_shell::Anchor, prelude::*, px,
-};
-use bd_gui::{
-    Corner, DesktopRole, DesktopSurface, LogicalSize, Role, card, col, color, progress_bar, row,
-};
+use bd_gui::ui::{Context, Window, WindowHandle, div, prelude::*, px};
+use bd_gui::{DesktopRole, DesktopSurface, LogicalSize, Role, card, col, color, progress_bar, row};
 use std::time::{Duration, Instant};
 
 const LIFETIME: Duration = Duration::from_millis(1600);
@@ -247,7 +243,7 @@ impl Surface {
         self.opening = true;
         let bottom = self.bottom_panel;
         let opening = cx.open_window(options, move |window, cx| {
-            window.set_input_region(Some(&[]));
+            bd_gui::runtime::set_pass_through(window, true);
             cx.new(|_| Overlay { content })
         });
         cx.spawn(async move |weak, cx| {
@@ -279,31 +275,23 @@ impl Surface {
 }
 
 fn options(bottom_panel: bool) -> Option<bd_gui::ui::WindowOptions> {
-    let mut options = DesktopSurface::new(
+    DesktopSurface::new(
         "org.babydragon.osd",
-        DesktopRole::Notification {
-            corner: Corner::BottomRight,
+        DesktopRole::EdgeOverlay {
+            edge: bd_gui::Edge::Bottom,
+            margin: if bottom_panel { 64. } else { 20. },
             size: LogicalSize::new(300., 120.).ok()?,
         },
     )
     .ok()?
     .options(None)
-    .ok()?;
-    if let WindowKind::LayerShell(layer) = &mut options.kind {
-        layer.anchor = Anchor::BOTTOM;
-        layer.margin = Some((
-            px(0.),
-            px(0.),
-            px(if bottom_panel { 64. } else { 20. }),
-            px(0.),
-        ));
-    }
-    Some(options)
+    .ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bd_gui::ui::{WindowKind, layer_shell::Anchor};
     #[test]
     fn actual_workspace_updates_only_after_initial_valid_snapshot() {
         let mut tracker = Tracker::default();

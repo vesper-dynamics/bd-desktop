@@ -48,14 +48,11 @@ impl Origin {
         cx: &App,
     ) -> Self {
         let viewport = window.viewport_size();
-        let display = window
-            .display(cx)
-            .or_else(|| cx.primary_display())
-            .map(|d| d.bounds().size);
+        let display = bd_gui::runtime::window_display(window, cx).map(|d| d.logical_size);
         let (width, height) = output.map_or_else(
             || {
                 display.map_or((f32::from(viewport.width), 800.), |s| {
-                    (f32::from(s.width), f32::from(s.height))
+                    (s.width(), s.height())
                 })
             },
             |(w, h)| (w as f32, h as f32),
@@ -85,8 +82,18 @@ impl Origin {
     }
 
     pub fn options(self, id: &str, width: f32, height: f32) -> bd_gui::ui::WindowOptions {
+        self.options_with_keyboard(id, width, height, bd_gui::LayerKeyboard::OnDemand)
+    }
+
+    pub fn options_with_keyboard(
+        self,
+        id: &str,
+        width: f32,
+        height: f32,
+        keyboard: bd_gui::LayerKeyboard,
+    ) -> bd_gui::ui::WindowOptions {
         let (w, h, left, margin) = self.geometry(width, height);
-        crate::settings_panel::layer_options(id, self.bottom, left, margin, w, h)
+        crate::settings_panel::layer_options(id, self.bottom, left, margin, w, h, keyboard)
     }
     /// Full Settings around quick settings of this size, sharing its edges.
     pub fn grown(self, (width, height): (f32, f32)) -> crate::settings_panel::PanelRequest {
@@ -146,24 +153,12 @@ pub(super) fn slide(bottom: bool) -> f32 {
 
 /// Close the popover behind this handle, if there is one.
 pub(super) fn dismiss<V: bd_gui::ui::Render>(handle: Option<WindowHandle<V>>, cx: &mut App) {
-    if let Some(handle) = handle {
-        let _ = handle.update(cx, |_, window, cx| presence::dismiss(window, cx));
-    }
+    bd_gui::runtime::dismiss_surface(handle, cx);
 }
 
 /// Close an open popover or bring a leaving one back. False if it has gone.
 pub(super) fn toggle<V: bd_gui::ui::Render>(handle: Option<WindowHandle<V>>, cx: &mut App) -> bool {
-    handle.is_some_and(|handle| {
-        handle
-            .update(cx, |_, window, cx| {
-                if presence::is_open(window, cx) {
-                    presence::dismiss(window, cx);
-                } else {
-                    presence::recall(window, cx);
-                }
-            })
-            .is_ok()
-    })
+    bd_gui::runtime::toggle_surface(handle, cx)
 }
 
 /// Whether the popover behind this handle is there and staying.
@@ -171,11 +166,7 @@ pub(super) fn is_open<V: bd_gui::ui::Render>(
     handle: Option<WindowHandle<V>>,
     cx: &mut App,
 ) -> bool {
-    handle.is_some_and(|handle| {
-        handle
-            .update(cx, |_, window, cx| presence::is_open(window, cx))
-            .unwrap_or(false)
-    })
+    bd_gui::runtime::is_surface_open(handle, cx)
 }
 
 fn surface(content: impl IntoElement) -> bd_gui::ui::Div {

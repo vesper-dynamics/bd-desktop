@@ -1,10 +1,7 @@
 //! How quick settings grows into full Settings. The Settings process draws
 //! the growing panel, so its pages can never take the shell down. Both sides
 //! use this one description of the panel's place and of their short messages.
-use bd_gui::ui::{
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, layer_shell::Anchor, px,
-    size,
-};
+use bd_gui::{DesktopRole, DesktopSurface, Edge, LayerKeyboard, LogicalSize, ui::WindowOptions};
 use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -53,23 +50,15 @@ impl PanelRequest {
     /// Layer surface in the family of quick settings, so a click elsewhere
     /// dismisses it. It takes the keyboard, as a page full of fields should.
     pub fn options(self) -> WindowOptions {
-        let mut options = layer_options(
+        layer_options(
             "org.babydragon.status",
             self.bottom,
             self.left,
             self.margin,
             self.width,
             self.height,
-        );
-        take_keyboard(&mut options);
-        options
-    }
-}
-
-/// Keys go to this surface while it is open.
-pub(crate) fn take_keyboard(options: &mut WindowOptions) {
-    if let WindowKind::LayerShell(layer) = &mut options.kind {
-        layer.keyboard_interactivity = bd_gui::ui::layer_shell::KeyboardInteractivity::Exclusive;
+            LayerKeyboard::Exclusive,
+        )
     }
 }
 
@@ -81,26 +70,21 @@ pub(crate) fn layer_options(
     margin: f32,
     w: f32,
     h: f32,
+    keyboard: LayerKeyboard,
 ) -> WindowOptions {
-    use bd_gui::{DesktopRole, DesktopSurface, LogicalSize};
-    let mut options =
-        DesktopSurface::new(id, DesktopRole::Launcher(LogicalSize::new(w, h).unwrap()))
-            .unwrap()
-            .options(None)
-            .unwrap();
-    if let Some(WindowBounds::Windowed(bounds)) = &mut options.window_bounds {
-        bounds.size = size(px(w), px(h));
-    }
-    if let WindowKind::LayerShell(layer) = &mut options.kind {
-        layer.anchor = Anchor::LEFT | if bottom { Anchor::BOTTOM } else { Anchor::TOP };
-        layer.margin = Some(if bottom {
-            (px(0.), px(0.), px(margin), px(left))
-        } else {
-            (px(margin), px(0.), px(0.), px(left))
-        });
-    }
-    options.window_background = WindowBackgroundAppearance::Transparent;
-    options
+    DesktopSurface::new(
+        id,
+        DesktopRole::Detached {
+            edge: if bottom { Edge::Bottom } else { Edge::Top },
+            offset: left,
+            margin,
+            size: LogicalSize::new(w, h).unwrap(),
+        },
+    )
+    .unwrap()
+    .keyboard(keyboard)
+    .options(None)
+    .unwrap()
 }
 
 /// Messages from the other side. The channel closes when that side is gone.

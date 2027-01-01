@@ -222,7 +222,7 @@ pub fn open_wallpaper(cx: &mut App) {
         .options(None)
         .unwrap();
     let opening = cx.open_window(options, |window, cx| {
-        window.set_input_region(Some(&[]));
+        bd_gui::runtime::set_pass_through(window, true);
         cx.new(Background::new)
     });
     cx.spawn(async move |_cx| {

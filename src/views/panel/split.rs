@@ -103,7 +103,7 @@ fn split_capsule(bounds: &IslandBounds, content: impl IntoElement) -> bd_gui::ui
         .child(
             bd_gui::ui::canvas(
                 move |rect, _, _| collect.borrow_mut().push(rect),
-                move |_, (), window, _| window.set_input_region(Some(&apply.borrow())),
+                move |_, (), window, _| bd_gui::runtime::set_input_bounds(window, &apply.borrow()),
             )
             .absolute()
             .size_full(),
@@ -600,7 +600,7 @@ impl Panel {
 }
 
 fn split_top_options(reserve: bool) -> Option<bd_gui::ui::WindowOptions> {
-    let mut options = DesktopSurface::new(
+    DesktopSurface::new(
         "org.babydragon.split-information",
         DesktopRole::Panel {
             edge: Edge::Top,
@@ -609,14 +609,12 @@ fn split_top_options(reserve: bool) -> Option<bd_gui::ui::WindowOptions> {
         },
     )
     .ok()?
+    .transparent(true)
+    .margins(bd_gui::LayerMargins::new(TOP_GAP, 12., 0., 12.).ok()?)
+    .exclusive_zone(if reserve { TOP_GAP + TOP_HEIGHT } else { 0. })
+    .ok()?
     .options(None)
-    .ok()?;
-    options.window_background = WindowBackgroundAppearance::Transparent;
-    if let bd_gui::ui::WindowKind::LayerShell(layer) = &mut options.kind {
-        layer.margin = Some((px(TOP_GAP), px(12.), px(0.), px(12.)));
-        layer.exclusive_zone = Some(px(if reserve { TOP_GAP + TOP_HEIGHT } else { 0. }));
-    }
-    Some(options)
+    .ok()
 }
 
 #[cfg(test)]
