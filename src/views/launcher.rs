@@ -2,7 +2,7 @@
 use crate::{catalog::Catalog, state::Launcher};
 use bd_gui::{
     ActionAvailability, ButtonVariant, Role, TextField, action_button, banner, card, color,
-    keyboard_group, row,
+    keyboard_group, presence, row,
 };
 use gpui::{
     Context, Entity, Focusable, SharedString, UniformListScrollHandle, Window, div, prelude::*, px,
@@ -187,7 +187,7 @@ impl LauncherView {
                     self.state.set_category(None);
                     self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
                 } else {
-                    window.remove_window();
+                    presence::dismiss(window, cx);
                 }
             }
             _ => return,
@@ -214,7 +214,7 @@ impl LauncherView {
                 Ok(()) => {
                     self.status = format!("Started {}", preview.name);
                     if self.panel_origin.is_some() || self.compact {
-                        window.remove_window();
+                        presence::dismiss(window, cx);
                         return;
                     }
                 }
@@ -341,7 +341,7 @@ impl gpui::Render for LauncherView {
                                         "Close",
                                         false,
                                     )
-                                    .on_click(|_, window, _| window.remove_window()),
+                                    .on_click(|_, window, cx| presence::dismiss(window, cx)),
                                 ),
                         ),
                 )
@@ -691,7 +691,13 @@ impl gpui::Render for LauncherView {
                         "Synthetic demo: application execution disabled.".into()
                     }))
                 });
-        super::popover::reveal(content, self.panel_origin, false)
+        super::popover::present(
+            content,
+            self.panel_origin.map(super::popover::slide),
+            false,
+            window,
+            cx,
+        )
     }
 }
 

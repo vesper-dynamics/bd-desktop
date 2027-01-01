@@ -2,6 +2,8 @@
 mod dock_motion;
 pub(super) mod settings_launch;
 mod split;
+/// Where something hanging below the clock island starts.
+pub(super) const BELOW_CLOCK: f32 = split::TOP_GAP + split::TOP_HEIGHT + 6.;
 use super::{
     LauncherView,
     popover::Origin,
@@ -77,8 +79,6 @@ pub(super) struct Panel {
     media_width: bd_gui::motion::MotionValue,
     dock_motion: dock_motion::DockMotion,
     last_mini: Option<crate::services::media::Player>,
-    last_notice: Option<u64>,
-    notice_pulse: Option<(String, Instant)>,
     surface_layout: (Placement, Presentation, bool, bool),
     replacing: bool,
     auto_hidden: bool,
@@ -555,9 +555,6 @@ impl Panel {
                             hidden,
                             panel.layout.uses_rounded_glass(),
                         );
-                        panel
-                            .notification_surfaces
-                            .set_edge(panel.layout.edge.bottom(), cx);
                         panel.osd.set_edge(
                             panel.layout.presentation == Presentation::Split
                                 || panel.layout.edge.bottom(),
@@ -580,10 +577,8 @@ impl Panel {
 
     /// Close every bar popover except `keep` so popovers never stack on top of each other.
     fn close_other_popovers(&mut self, keep: Option<PopoverSlot>, cx: &mut Context<Self>) {
-        if keep != Some(PopoverSlot::Launcher)
-            && let Some(handle) = self.launcher.take()
-        {
-            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        if keep != Some(PopoverSlot::Launcher) {
+            super::popover::dismiss(self.launcher, cx);
         }
         if keep != Some(PopoverSlot::Calendar) {
             self.calendar.close(cx);
@@ -651,10 +646,10 @@ impl Panel {
                         shown = true;
                         panel.status_surface.refresh(cx);
                         // Dismissed while Settings was starting: stay closed.
-                        if from_popover && !panel.status_surface.is_open() {
+                        if from_popover && !panel.status_surface.is_staying(cx) {
                             panel.settings_launch.end_panel();
                         }
-                        panel.status_surface.close(cx);
+                        panel.status_surface.close_covered(cx);
                         cx.notify();
                         true
                     }
@@ -678,7 +673,7 @@ impl Panel {
             let _ = weak.update(cx, |panel, cx| {
                 // Settings that cannot show a panel still opens, as a window.
                 let failed = panel.settings_launch.end_panel() && !shown;
-                if failed && (panel.status_surface.is_open() || !from_popover) {
+                if failed && (panel.status_surface.is_staying(cx) || !from_popover) {
                     panel.settings_launch.forget();
                     panel.open_settings_page(Some(page), cx);
                 }
@@ -702,6 +697,10 @@ impl Panel {
         let size = super::status::popover_size(self.notifications.is_some(), self.control.as_ref());
         self.close_other_popovers(Some(PopoverSlot::Status), cx);
         self.grow_settings("Appearance", origin, size, cx);
+    }
+    /// Full Settings is growing out of quick settings, or has.
+    pub(super) fn settings_growing(&self) -> bool {
+        self.settings_launch.has_panel()
     }
     /// Quick settings' own icons close the grown panel, like the popover.
     pub(super) fn close_settings_panel(&mut self) -> bool {
@@ -776,11 +775,7 @@ impl Panel {
         }
         let origin = origin.at_center();
         self.close_other_popovers(Some(PopoverSlot::Launcher), cx);
-        if let Some(existing) = self.launcher.take()
-            && existing
-                .update(cx, |_, window, _| window.remove_window())
-                .is_ok()
-        {
+        if super::popover::toggle(self.launcher, cx) {
             return;
         }
         let catalog = (*self.catalog).clone();
@@ -804,6 +799,9 @@ impl Panel {
         let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title("Baby Dragon launcher");
             cx.new(|cx| {
+                if split {
+                    bd_gui::presence::leave_with_focus(window, cx, |_, _| true);
+                }
                 let view = LauncherView::new_with_mode(catalog, true, single_enter, window, cx)
                     .with_pinned(pinned)
                     .with_panel_origin(origin.bottom)
@@ -1977,7 +1975,6 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                         .update(cx, |panel: &mut Panel, cx| {
                             if let Some(service) = panel.notifications.clone() {
                                 panel.notification_surfaces.refresh(&service, cx);
-                                panel.refresh_notice_pulse();
                             }
                             panel.status_surface.refresh(cx);
                             let snapshot = panel.control.as_ref().map(|control| control.snapshot());
@@ -2066,8 +2063,6 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 media_width: bd_gui::motion::MotionValue::new(0., Instant::now()),
                 dock_motion: Default::default(),
                 last_mini: None,
-                last_notice: None,
-                notice_pulse: None,
                 replacing: false,
                 auto_hidden: false,
                 pointer_over_panel: false,
@@ -2085,7 +2080,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
                 tasks,
                 single_enter,
                 notifications,
-                notification_surfaces: super::notifications::Surfaces::new(bottom),
+                notification_surfaces: Default::default(),
                 calendar: Default::default(),
                 services,
                 media,

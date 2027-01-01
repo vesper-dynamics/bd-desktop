@@ -10,6 +10,10 @@ Updated 2026-12-31.
 - Dock icons group windows, with hover previews and a picker showing titles, not pictures.
 - Wi-Fi, sound and session icons open one quick settings popover. Sound acts at
   once; restart and shut down ask first.
+- A new notification shows as a card below the clock, with sender, time and buttons.
+  The bell stays while something is unread and opens history. See `scripts/notification-smoke`.
+- Quick settings, calendar, notifications and app search leave the way they came,
+  through `bd_gui::presence`. They hold the keyboard only until they start to leave.
 - The gear opens Settings beneath itself. The network row, sound arrow and "All
   settings" grow quick settings into Settings. Back or Escape shrinks it; the
   detach button or a header drag makes it a window. See "Growing Settings" in
@@ -18,6 +22,9 @@ Updated 2026-12-31.
 
 ## Broken or untested
 
+- The tray, media, task menu and workspace overview popovers still vanish at once.
+- Notifications from services outside the session's own bus do not arrive. Browser
+  notifications are untested; Firefox would not start in the test session.
 - "New window…" in a dock menu still asks for confirmation.
 - With no status services running, the gear opens Settings as an ordinary window.
 - Growing and detaching with file pickers or password prompts has no graphical test.

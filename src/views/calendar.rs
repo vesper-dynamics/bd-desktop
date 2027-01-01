@@ -1,9 +1,10 @@
 //! On-demand, read-only local calendar surface with month/year navigation,
 //! selectable dates, relative date summary, and full keyboard navigation.
-use super::popover::Origin;
+use super::popover::{self, Origin};
 use crate::services::calendar::{month_grid, month_title, move_days, move_month, selected_summary};
 use bd_gui::{
-    ActionAvailability, ButtonVariant, Role, action_button, col, color, keyboard_group, row,
+    ActionAvailability, ButtonVariant, Role, action_button, col, color, keyboard_group, presence,
+    row,
 };
 use gpui::{Context, Window, WindowHandle, div, prelude::*, px};
 use jiff::{Zoned, civil::Date};
@@ -12,6 +13,8 @@ pub(super) struct Calendar {
     pub(super) month: Date,
     pub(super) selected: Date,
     pub(super) panel_origin: Option<bool>,
+    /// Held from the start in the shell, so Escape closes the popover.
+    pub(super) focus: Option<gpui::FocusHandle>,
 }
 
 impl Calendar {
@@ -48,12 +51,13 @@ impl Calendar {
 }
 
 impl gpui::Render for Calendar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let today = Zoned::now().date();
         let same_today = self.month.year() == today.year() && self.month.month() == today.month();
         let same_selected = self.month.year() == self.selected.year()
             && self.month.month() == self.selected.month();
         let mut content = keyboard_group(col())
+            .when_some(self.focus.as_ref(), |d, focus| d.track_focus(focus))
             .on_key_down(cx.listener(Self::key))
             .size_full()
             .p_3()
@@ -206,10 +210,16 @@ impl gpui::Render for Calendar {
                     ))
                     .child(
                         bd_gui::icon_button("close-calendar", bd_gui::Icon::Close, "Close", false)
-                            .on_click(|_, w, _| w.remove_window()),
+                            .on_click(|_, w, cx| presence::dismiss(w, cx)),
                     ),
             );
-        super::popover::reveal(content, self.panel_origin, true)
+        popover::present(
+            content,
+            self.panel_origin.map(popover::slide),
+            true,
+            window,
+            cx,
+        )
     }
 }
 
@@ -225,9 +235,7 @@ impl CalendarSurface {
     }
 
     pub(super) fn close(&mut self, cx: &mut Context<super::panel::Panel>) {
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.update(cx, |_, w, _| w.remove_window());
-        }
+        popover::dismiss(self.handle, cx);
     }
 
     pub(super) fn prune(&mut self, cx: &mut Context<super::panel::Panel>) {
@@ -242,19 +250,24 @@ impl CalendarSurface {
         if self.opening {
             return;
         }
-        if let Some(handle) = self.handle.take()
-            && handle.update(cx, |_, w, _| w.remove_window()).is_ok()
-        {
+        if popover::toggle(self.handle, cx) {
             return;
         }
-        let options = origin.options("org.babydragon.calendar", 360., 390.);
+        let mut options = origin.options("org.babydragon.calendar", 360., 390.);
+        crate::settings_panel::take_keyboard(&mut options);
         self.opening = true;
-        let opening = cx.open_window(options, move |_, cx| {
+        let opening = cx.open_window(options, move |window, cx| {
             let today = Zoned::now().date();
-            cx.new(|_| Calendar {
-                month: today.first_of_month(),
-                selected: today,
-                panel_origin: Some(origin.bottom),
+            cx.new(|cx| {
+                let focus = cx.focus_handle();
+                window.focus(&focus, cx);
+                presence::leave_with_focus(window, cx, |_, _| true);
+                Calendar {
+                    month: today.first_of_month(),
+                    selected: today,
+                    panel_origin: Some(origin.bottom),
+                    focus: Some(focus),
+                }
             })
         });
         cx.spawn(async move |weak, cx| {

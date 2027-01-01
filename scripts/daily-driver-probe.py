@@ -178,11 +178,6 @@ if split:
     shot("split-calendar")
     click(640, 26)
     wait(lambda: snapshot()["mapped_layers"] == base, "calendar closed")
-    dbus_notify("Vesper Edit", "Build complete", "Synthetic private notification", timeout=10000)
-    time.sleep(.7)
-    assert snapshot()["mapped_layers"] == base, "split should avoid duplicate corner toast"
-    shot("split-notice")
-    time.sleep(5.0)
     key("motion", 640 + offset[0], 26 + offset[1])
     time.sleep(.4)
     shot("split-hover")
@@ -199,16 +194,19 @@ if split:
             return tuple(pixels.getpixel((x, 25)) for x in (550, 730))
     assert island_edge("split-hover") != island_edge("split-rest"), "bell did not extend"
     assert island_edge("split-hover-leave") == island_edge("split-rest"), "bell remained after leaving the layer"
+    dbus_notify("Vesper Edit", "Build complete", "Synthetic private notification", timeout=10000)
+    wait(lambda: snapshot()["mapped_layers"] == base + 1, "notification banner")
+    shot("split-notice")
     key("motion", 640 + offset[0], 26 + offset[1])
     time.sleep(.35)
     # Open the notification history directly from the information island.
     click(710, 26)
-    wait(lambda: snapshot()["mapped_layers"] == base + 1, "notification history")
+    wait(lambda: snapshot()["exclusive_layer_focused"] and snapshot()["mapped_layers"] == base + 1, "history replaces the banner")
     key("motion", 640 + offset[0], 350 + offset[1])
     shot("split-history")
     click(710, 26)
     wait(lambda: snapshot()["mapped_layers"] == base, "history closed")
-    print("PASS split information island, calendar, notification pulse and retained history", flush=True)
+    print("PASS split information island, calendar, notification banner and retained history", flush=True)
     key("motion", 640 + offset[0], 200 + offset[1])
     click(540, panel_y)
     wait(lambda: snapshot()["mapped_layers"] == base + 1, "split launcher")
@@ -522,7 +520,7 @@ if gallery:
     dbus_notify("Files", "Transfer complete", "Copied 12 example assets")
     time.sleep(0.7)
     click(1046, panel_y)
-    wait(lambda: snapshot()["mapped_layers"] > base_layers + 1, "notification history opened")
+    wait(lambda: snapshot()["exclusive_layer_focused"], "notification history opened")
     key("motion", 640 + offset[0], 160 + offset[1])
     shot("notifications")
     # The unread badge disappears when opened; close using the panel itself.
@@ -605,14 +603,13 @@ try:
     dbus_notify("Vesper Edit", "Formatting clean", "cargo fmt --check passed")
     dbus_notify("Files", "Transfer complete", "Copied 12 assets to staging folder")
     wait(lambda: snapshot()["mapped_layers"] > base_layers, "notification toast mapped")
-    before_hist = snapshot()["mapped_layers"]
     bell_x = out_w - 225
     click(bell_x, panel_y)
-    wait(lambda: snapshot()["mapped_layers"] > before_hist, "notification center opened")
+    wait(lambda: snapshot()["exclusive_layer_focused"], "notification center opened")
     shot("notifications")
     # Opening cleared the unread badge, shifting the bell ~20px right next to the clock.
     click(bell_x + 20, panel_y)
-    wait(lambda: snapshot()["mapped_layers"] == before_hist, "notification center toggled closed")
+    wait(lambda: snapshot()["mapped_layers"] == base_layers, "notification center toggled closed")
     print("PASS grouped notifications and Notification Center verified")
 
     # 6b. Right-click the pinned+running Files taskbar entry to verify the taskbar context menu!

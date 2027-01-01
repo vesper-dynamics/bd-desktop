@@ -11,7 +11,12 @@ impl Panel {
 
     pub(super) fn sync_top(&mut self, cx: &mut Context<Self>) {
         let split = self.layout.presentation == Presentation::Split;
-        self.notification_surfaces.set_inline(split, cx);
+        self.notification_surfaces.arrange(
+            split,
+            self.layout.edge.bottom(),
+            self.layout.clock_24h,
+            cx,
+        );
         if !split {
             self.top_id = None;
             if let Some(handle) = self.top_window.take() {
@@ -72,46 +77,6 @@ impl Panel {
             });
         })
         .detach();
-    }
-
-    pub(super) fn refresh_notice_pulse(&mut self) {
-        if self.layout.presentation != Presentation::Split {
-            self.notice_pulse = None;
-            return;
-        }
-        let Some(snapshot) = self
-            .notifications
-            .as_ref()
-            .map(|service| service.snapshot())
-        else {
-            return;
-        };
-        if let Some(notice) = snapshot.active.last()
-            && self.last_notice.is_none_or(|seen| notice.revision > seen)
-        {
-            self.last_notice = Some(notice.revision);
-            if !snapshot.dnd {
-                let label: String = notice
-                    .summary
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(56)
-                    .collect();
-                self.notice_pulse = Some((label, Instant::now() + Duration::from_secs(5)));
-            }
-        }
-        if snapshot.dnd
-            || !snapshot
-                .active
-                .iter()
-                .any(|notice| Some(notice.revision) == self.last_notice)
-            || self
-                .notice_pulse
-                .as_ref()
-                .is_some_and(|(_, until)| Instant::now() >= *until)
-        {
-            self.notice_pulse = None;
-        }
     }
 }
 
@@ -207,7 +172,6 @@ impl Panel {
                 );
             }
         }
-        let pulse = self.notice_pulse.as_ref().map(|(text, _)| text.clone());
         let clock_label = {
             crate::services::calendar::format_clock(
                 self.layout.clock_24h,
@@ -218,16 +182,14 @@ impl Panel {
                 },
             )
         };
-        let label = pulse.clone().unwrap_or_else(|| clock_label.clone());
+        let unread = self
+            .notifications
+            .as_ref()
+            .map_or(0, |service| service.snapshot().unread);
         let show_bell = self.notifications.is_some()
-            && (self.info_hover || self.notification_surfaces.is_history_open());
+            && (self.info_hover || unread > 0 || self.notification_surfaces.is_history_open());
         let max_center = (f32::from(window.viewport_size().width) * 0.46).max(120.);
-        let target = (label.chars().count() as f32 * 7.5 + 28.)
-            .max(
-                clock_label.chars().count() as f32 * 7.5
-                    + 28.
-                    + if pulse.is_some() { 36. } else { 0. },
-            )
+        let target = (clock_label.chars().count() as f32 * 7.5 + 28.)
             .max(112.)
             .min(max_center.min(400.));
         let now = Instant::now();
@@ -263,17 +225,11 @@ impl Panel {
         }
         let bell = self.info_bell.value(now).clamp(0., 1.);
         let (width, bell_width) = information_extent(self.info_width.value(now), bell, max_center);
-        let is_notice = pulse.is_some();
-        let notice_control = self.notifications.clone();
         let mut info = row().w_full().items_center().min_w(px(0.)).child(
             div()
                 .id("information-clock")
                 .role(gpui::Role::Button)
-                .aria_label(if is_notice {
-                    "Open notifications"
-                } else {
-                    "Date and time; open calendar"
-                })
+                .aria_label("Date and time; open calendar")
                 .tab_index(0)
                 .flex_1()
                 .min_w(px(0.))
@@ -287,25 +243,15 @@ impl Panel {
                 .gap_1()
                 .hover(|d| d.bg(color(Role::Hover)))
                 .focus_visible(|d| d.border_2().border_color(color(Role::Accent)))
-                .when(is_notice, |d| {
-                    d.child(bd_gui::icon_view(Icon::Bell, 14., Role::Accent))
-                })
-                .child(div().truncate().text_size(px(12.)).child(label))
+                .child(div().truncate().text_size(px(12.)).child(clock_label))
                 .on_click(cx.listener(move |p, e: &gpui::ClickEvent, w, cx| {
                     let origin = p.origin_at(
                         gpui::point(w.viewport_size().width / 2., e.position().y),
                         w,
                         cx,
                     );
-                    if is_notice {
-                        if let Some(service) = &notice_control {
-                            p.close_other_popovers(Some(PopoverSlot::Notifications), cx);
-                            p.notification_surfaces.open_history(service, origin, cx);
-                        }
-                    } else {
-                        p.close_other_popovers(Some(PopoverSlot::Calendar), cx);
-                        p.calendar.open(origin, cx);
-                    }
+                    p.close_other_popovers(Some(PopoverSlot::Calendar), cx);
+                    p.calendar.open(origin, cx);
                 }))
                 .on_key_down(cx.listener(|p, e: &gpui::KeyDownEvent, w, cx| {
                     if e.keystroke.key == "n"
@@ -324,7 +270,6 @@ impl Panel {
         if bell > 0.
             && let Some(service) = self.notifications.clone()
         {
-            let unread = service.snapshot().unread;
             info = info.child(
                 div()
                     .w(px(bell_width))

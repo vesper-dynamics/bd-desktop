@@ -1,33 +1,69 @@
-//! GPUI notification toast and grouped notification center with unread tracking
+//! The banner for a new notification, and the grouped notification center with unread tracking
 //! and Do Not Disturb. Rendering alone cannot invoke actions.
-use super::popover::Origin;
+use super::popover::{self, Origin};
 use crate::notifications::{Action, Handle, Notice};
 use bd_gui::{
     ActionAvailability, ButtonVariant, Corner, DesktopRole, DesktopSurface, LogicalSize, Role,
-    action_button, card, col, color, keyboard_group, row, section_label,
+    action_button, card, col, color, keyboard_group, presence, row, section_label,
 };
 use gpui::{Context, Div, Window, WindowHandle, div, prelude::*, px};
+use std::time::{Duration, Instant};
 
-pub(super) struct Toast {
-    pub service: Handle,
+/// Longest a banner stays without being pointed at, unless it is critical.
+const BANNER: Duration = Duration::from_secs(10);
+/// How long it waits after the pointer leaves.
+const LINGER: Duration = Duration::from_secs(2);
+const BANNER_SIZE: (f32, f32) = (420., 260.);
+
+/// The newest notification, briefly. It never takes the keyboard.
+pub(super) struct Banner {
+    service: Handle,
+    notice: Notice,
+    /// Others nobody has looked at yet.
+    more: usize,
+    place: Place,
+    clock_24h: bool,
+    hovered: bool,
 }
-impl gpui::Render for Toast {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let snapshot = self.service.snapshot();
-        let mut toast = col().size_full().p_2().bg(bd_gui::canvas_bg());
-        if let Some(notice) = snapshot.active.last() {
-            toast = toast.child(notice_card(notice, &self.service, true)).child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(color(Role::Muted))
-                    .child(format!(
-                        "{} active · open Notifications for history",
-                        snapshot.active.len()
-                    )),
+/// Where banners appear: under the clock island, or in a corner.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Place {
+    Clock,
+    TopCorner,
+    #[default]
+    BottomCorner,
+}
+impl gpui::Render for Banner {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let card = notice_card(&self.notice, &self.service, true, self.clock_24h)
+            .when(self.more > 0, |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(color(Role::Muted))
+                        .child(format!("and {} more", self.more)),
+                )
+            })
+            .on_hover(cx.listener(|view, hovered: &bool, _, _| view.hovered = *hovered))
+            // Only the card itself takes clicks, and none while it leaves.
+            .child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    |card, (), window, cx| {
+                        if presence::is_open(window, cx) {
+                            window.set_input_region(Some(&[card]));
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
             );
-        }
-        let _ = cx;
-        toast
+        let bottom = self.place == Place::BottomCorner;
+        let content = col()
+            .size_full()
+            .when(bottom, |d| d.justify_end())
+            .child(card);
+        presence::present(content, popover::slide(bottom), window, cx)
     }
 }
 
@@ -52,10 +88,12 @@ fn group_by_app(active: &[Notice]) -> Vec<(String, Vec<&Notice>)> {
 pub(super) struct HistoryView {
     bottom: bool,
     inline: bool,
+    clock_24h: bool,
+    focus: gpui::FocusHandle,
     pub service: Handle,
 }
 impl gpui::Render for HistoryView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.service.snapshot();
         let dnd = snapshot.dnd;
         let groups = group_by_app(&snapshot.active);
@@ -134,7 +172,8 @@ impl gpui::Render for HistoryView {
                 );
             }
             for notice in notices {
-                group_box = group_box.child(notice_card(notice, &self.service, false));
+                group_box =
+                    group_box.child(notice_card(notice, &self.service, false, self.clock_24h));
             }
             list = list.child(group_box);
         }
@@ -172,7 +211,7 @@ impl gpui::Render for HistoryView {
                         div()
                             .text_size(px(11.))
                             .text_color(color(Role::Muted))
-                            .child(format!("{} · {:?}", h.notice.app, h.reason)),
+                            .child(source(&h.notice, self.clock_24h)),
                     )
                     .child(
                         div()
@@ -190,6 +229,7 @@ impl gpui::Render for HistoryView {
             }));
 
         let content = keyboard_group(col())
+            .track_focus(&self.focus)
             .size_full()
             .p_3()
             .gap_2()
@@ -225,7 +265,7 @@ impl gpui::Render for HistoryView {
                                     "Close",
                                     false,
                                 )
-                                .on_click(|_, w, _| w.remove_window()),
+                                .on_click(|_, w, cx| presence::dismiss(w, cx)),
                             ),
                     ),
             )
@@ -242,62 +282,99 @@ impl gpui::Render for HistoryView {
                 )
             })
             .child(list);
-        super::popover::reveal(content, Some(self.bottom), true)
+        popover::present(content, Some(popover::slide(self.bottom)), true, window, cx)
     }
 }
 
-fn notice_card(notice: &Notice, service: &Handle, toast: bool) -> gpui::Stateful<Div> {
+/// Who sent it and when.
+fn source(notice: &Notice, clock_24h: bool) -> String {
+    let time = crate::services::calendar::format_time_and_date(
+        notice.at.hour(),
+        notice.at.minute(),
+        notice.at.date(),
+        clock_24h,
+        crate::panel_layout::DateFormat::None,
+    );
+    let app = match notice.app.as_str() {
+        "" => "System",
+        app => app,
+    };
+    format!("{app} · {time}")
+}
+
+fn notice_card(
+    notice: &Notice,
+    service: &Handle,
+    banner: bool,
+    clock_24h: bool,
+) -> gpui::Stateful<Div> {
     let id = notice.id;
     let revision = notice.revision;
-    let dismiss = service.clone();
-    let mut actions = row().flex_wrap().gap_1();
-    for (i, button) in notice
-        .actions
-        .iter()
-        .take(if toast { 2 } else { 8 })
+    let invoke = |key: &str| {
+        let (client, key) = (service.clone(), key.to_owned());
+        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+            cx.stop_propagation();
+            client.send(Action::Invoke {
+                id,
+                revision,
+                key: key.clone(),
+            });
+        }
+    };
+    let buttons: Vec<_> = notice
+        .buttons()
+        .take(if banner { 2 } else { 8 })
         .enumerate()
-    {
-        let client = service.clone();
-        let key = button.key.clone();
-        actions = actions.child(div().id(("notice-action", i)).child(action_button(
-            "invoke",
-            button.label.clone(),
-            ButtonVariant::Secondary,
-            ActionAvailability::Ready,
-            move |_, _, _| {
-                client.send(Action::Invoke {
-                    id,
-                    revision,
-                    key: key.clone(),
-                });
-            },
-        )));
-    }
+        .map(|(i, button)| {
+            div().id(("notice-action", i)).child(action_button(
+                "invoke",
+                button.label.clone(),
+                ButtonVariant::Secondary,
+                ActionAvailability::Ready,
+                invoke(&button.key),
+            ))
+        })
+        .collect();
+    let dismiss = service.clone();
     card()
         .id(("notice", id as usize))
-        .p_2()
+        .relative()
+        .p_3()
         .flex()
         .flex_col()
         .gap_1()
         .text_color(color(Role::Body))
+        .when(banner, |d| {
+            d.bg(bd_gui::canvas_bg())
+                .rounded(px(16.))
+                .border_1()
+                .border_color(color(if notice.critical {
+                    Role::Alert
+                } else {
+                    Role::Border
+                }))
+        })
+        .when_some(notice.main_action(), |d, key| {
+            d.cursor_pointer().on_click(invoke(key))
+        })
         .child(
             row()
                 .justify_between()
+                .items_center()
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(color(Role::Muted))
-                        .child(notice.app.clone()),
+                        .child(source(notice, clock_24h)),
                 )
-                .child(action_button(
-                    "dismiss",
-                    "Dismiss",
-                    ButtonVariant::Ghost,
-                    ActionAvailability::Ready,
-                    move |_, _, _| {
-                        dismiss.send(Action::Dismiss { id, revision });
-                    },
-                )),
+                .child(
+                    bd_gui::icon_button("dismiss", bd_gui::Icon::Close, "Dismiss", false).on_click(
+                        move |_, _, cx| {
+                            cx.stop_propagation();
+                            dismiss.send(Action::Dismiss { id, revision });
+                        },
+                    ),
+                ),
         )
         .child(
             div()
@@ -305,126 +382,171 @@ fn notice_card(notice: &Notice, service: &Handle, toast: bool) -> gpui::Stateful
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(notice.summary.clone()),
         )
-        .child(
-            div()
-                .max_h(px(if toast { 72. } else { 180. }))
-                .overflow_hidden()
-                .child(notice.body.clone()),
-        )
-        .child(actions)
+        .when(!notice.body.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_size(px(13.))
+                    .max_h(px(if banner { 80. } else { 180. }))
+                    .overflow_hidden()
+                    .child(notice.body.clone()),
+            )
+        })
+        .when(!buttons.is_empty(), |d| {
+            d.child(row().flex_wrap().gap_1().children(buttons))
+        })
 }
 
-/// Panel-owned surface lifecycle. No toast reserves work area or requests keyboard focus.
+/// Panel-owned surface lifecycle. A banner never reserves work area.
 #[derive(Default)]
 pub(super) struct Surfaces {
-    toast: Option<WindowHandle<Toast>>,
-    opening_toast: bool,
+    banner: Option<WindowHandle<Banner>>,
+    opening_banner: bool,
+    /// What the banner shows, and until when. Critical ones have no end.
+    showing: Option<(Notice, Option<Instant>)>,
+    /// Each notification is announced once.
+    announced: u64,
     history: Option<WindowHandle<HistoryView>>,
     opening_history: bool,
-    bottom_panel: bool,
-    inline: bool,
-    failed_revision: Option<u64>,
+    place: Place,
+    clock_24h: bool,
 }
 impl Surfaces {
     pub(super) fn is_history_open(&self) -> bool {
         self.history.is_some() || self.opening_history
     }
-    pub(super) fn new(bottom_panel: bool) -> Self {
-        Self {
-            bottom_panel,
-            ..Default::default()
-        }
-    }
-    pub(super) fn set_edge(&mut self, bottom: bool, cx: &mut Context<super::panel::Panel>) {
-        if self.bottom_panel == bottom {
-            return;
-        }
-        self.bottom_panel = bottom;
-        self.failed_revision = None;
-        if let Some(handle) = self.toast.take() {
-            let _ = handle.update(cx, |_, w, _| w.remove_window());
-        }
-    }
-    pub(super) fn set_inline(&mut self, inline: bool, cx: &mut Context<super::panel::Panel>) {
-        if self.inline == inline {
-            return;
-        }
-        self.inline = inline;
-        self.failed_revision = None;
-        if let Some(handle) = self.toast.take() {
-            let _ = handle.update(cx, |_, w, _| w.remove_window());
+    /// Follow the saved bar layout.
+    pub(super) fn arrange(
+        &mut self,
+        split: bool,
+        bottom_bar: bool,
+        clock_24h: bool,
+        cx: &mut Context<super::panel::Panel>,
+    ) {
+        let place = match (split, bottom_bar) {
+            (true, _) => Place::Clock,
+            (false, true) => Place::TopCorner,
+            (false, false) => Place::BottomCorner,
+        };
+        self.clock_24h = clock_24h;
+        if self.place != place {
+            self.place = place;
+            if let Some(handle) = self.banner.take() {
+                let _ = handle.update(cx, |_, w, _| w.remove_window());
+            }
         }
     }
     pub(super) fn refresh(&mut self, service: &Handle, cx: &mut Context<super::panel::Panel>) {
         let snapshot = service.snapshot();
-        let revision = snapshot.active.last().map(|n| n.revision);
-        // Do Not Disturb suppresses popup banners while keeping notifications in the center.
-        let show_toast = revision.is_some() && !snapshot.dnd && !self.inline;
-        if let Some(handle) = self.toast.take() {
-            if show_toast {
-                if handle.update(cx, |_, _, cx| cx.notify()).is_ok() {
-                    self.toast = Some(handle);
-                }
-            } else {
-                let _ = handle.update(cx, |_, window, _| window.remove_window());
-            }
-        }
-        if show_toast
-            && self.toast.is_none()
-            && !self.opening_toast
-            && self.failed_revision != revision
+        let now = Instant::now();
+        if let Some(handle) = self.history
+            && handle.update(cx, |_, _, cx| cx.notify()).is_err()
         {
-            let Ok(surface) = DesktopSurface::new(
-                "org.babydragon.toast",
-                DesktopRole::Notification {
-                    corner: if self.bottom_panel {
-                        Corner::TopRight
-                    } else {
-                        Corner::BottomRight
-                    },
-                    size: LogicalSize::new(400., 200.).unwrap(),
-                },
-            ) else {
-                return;
-            };
-            let Ok(options) = surface.options(None) else {
-                return;
-            };
-            let service = service.clone();
-            let bottom = self.bottom_panel;
-            self.opening_toast = true;
-            let opening = cx.open_window(options, move |_, cx| cx.new(|_| Toast { service }));
-            cx.spawn(async move |weak, cx| {
-                let result = opening.await;
-                let _ = weak.update(cx, |panel, cx| {
-                    panel.notification_surfaces.opening_toast = false;
-                    match result {
-                        Ok(handle)
-                            if panel.notification_surfaces.bottom_panel == bottom
-                                && !panel.notification_surfaces.inline =>
-                        {
-                            panel.notification_surfaces.toast = Some(handle)
-                        }
-                        Ok(handle) => {
-                            let _ = handle.update(cx, |_, w, _| w.remove_window());
-                        }
-                        Err(_) => panel.notification_surfaces.failed_revision = revision,
+            self.history = None;
+        }
+        // With history open, a new notification is already in view.
+        let reading = popover::is_open(self.history, cx);
+        if reading && snapshot.unread > 0 {
+            service.send(Action::MarkRead);
+        }
+        if let Some(newest) = snapshot.active.last()
+            && newest.revision > self.announced
+        {
+            self.announced = newest.revision;
+            let end = newest
+                .expires
+                .map_or(now + BANNER, |at| at.min(now + BANNER));
+            self.showing = Some((newest.clone(), (!newest.critical).then_some(end)));
+        }
+        let hovered = self.banner.is_some_and(|handle| {
+            handle
+                .update(cx, |view, window, cx| {
+                    // Leaving the whole surface is not reported to the card.
+                    view.hovered &= window.is_window_hovered();
+                    view.hovered && presence::is_open(window, cx)
+                })
+                .unwrap_or(false)
+        });
+        if hovered && let Some((notice, end)) = &mut self.showing {
+            *end = end.map(|at| at.max(now + LINGER));
+            service.send(Action::Hold {
+                revision: notice.revision,
+                until: now + LINGER,
+            });
+        }
+        let quiet = snapshot.dnd || reading;
+        self.showing = self.showing.take().filter(|(notice, end)| {
+            !quiet
+                && end.is_none_or(|at| now < at)
+                && snapshot
+                    .active
+                    .iter()
+                    .any(|n| n.revision == notice.revision)
+        });
+        let Some((notice, _)) = self.showing.clone() else {
+            popover::dismiss(self.banner, cx);
+            return;
+        };
+        let more = snapshot.unread.saturating_sub(1);
+        let shown = self.banner.is_some_and(|handle| {
+            handle
+                .update(cx, |view, window, cx| {
+                    if view.notice != notice || view.more != more {
+                        (view.notice, view.more) = (notice.clone(), more);
+                        cx.notify();
                     }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-        if let Some(handle) = self.history.take()
-            && handle.update(cx, |_, _, cx| cx.notify()).is_ok()
-        {
-            self.history = Some(handle);
+                    presence::recall(window, cx);
+                })
+                .is_ok()
+        });
+        if !shown && !self.opening_banner {
+            self.open_banner(service, notice, more, cx);
         }
     }
+    fn open_banner(
+        &mut self,
+        service: &Handle,
+        notice: Notice,
+        more: usize,
+        cx: &mut Context<super::panel::Panel>,
+    ) {
+        let (place, clock_24h) = (self.place, self.clock_24h);
+        let Some(options) = banner_options(place) else {
+            return;
+        };
+        let service = service.clone();
+        self.opening_banner = true;
+        let opening = cx.open_window(options, move |_, cx| {
+            cx.new(|_| Banner {
+                service,
+                notice,
+                more,
+                place,
+                clock_24h,
+                hovered: false,
+            })
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = opening.await;
+            let _ = weak.update(cx, |panel, cx| {
+                let surfaces = &mut panel.notification_surfaces;
+                surfaces.opening_banner = false;
+                match result {
+                    Ok(handle) if surfaces.place == place => surfaces.banner = Some(handle),
+                    Ok(handle) => {
+                        let _ = handle.update(cx, |_, w, _| w.remove_window());
+                    }
+                    Err(error) => {
+                        surfaces.showing = None;
+                        eprintln!("Could not show a notification: {error}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
     pub(super) fn close_history(&mut self, cx: &mut Context<super::panel::Panel>) {
-        if let Some(handle) = self.history.take() {
-            let _ = handle.update(cx, |_, w, _| w.remove_window());
-        }
+        popover::dismiss(self.history, cx);
     }
     pub(super) fn open_history(
         &mut self,
@@ -435,28 +557,35 @@ impl Surfaces {
         if self.opening_history {
             return;
         }
-        if let Some(handle) = self.history.take()
-            && handle.update(cx, |_, w, _| w.remove_window()).is_ok()
-        {
+        if popover::toggle(self.history, cx) {
             return;
         }
         service.send(Action::MarkRead);
         let snapshot = service.snapshot();
-        let height = if self.inline {
+        let inline = self.place == Place::Clock;
+        let height = if inline {
             (140. + 112. * snapshot.active.len() as f32 + 70. * snapshot.history.len() as f32)
                 .clamp(190., 560.)
         } else {
             560.
         };
-        let options = origin.options("org.babydragon.notifications", 460., height);
+        let mut options = origin.options("org.babydragon.notifications", 460., height);
+        crate::settings_panel::take_keyboard(&mut options);
         let service = service.clone();
-        let inline = self.inline;
+        let clock_24h = self.clock_24h;
         self.opening_history = true;
-        let opening = cx.open_window(options, move |_, cx| {
-            cx.new(|_| HistoryView {
-                service,
-                bottom: origin.bottom,
-                inline,
+        let opening = cx.open_window(options, move |window, cx| {
+            cx.new(|cx| {
+                let focus = cx.focus_handle();
+                window.focus(&focus, cx);
+                presence::leave_with_focus(window, cx, |_, _| true);
+                HistoryView {
+                    service,
+                    bottom: origin.bottom,
+                    inline,
+                    clock_24h,
+                    focus,
+                }
             })
         });
         cx.spawn(async move |weak, cx| {
@@ -471,4 +600,33 @@ impl Surfaces {
         })
         .detach();
     }
+}
+
+fn banner_options(place: Place) -> Option<gpui::WindowOptions> {
+    use gpui::layer_shell::Anchor;
+    let mut options = DesktopSurface::new(
+        "org.babydragon.toast",
+        DesktopRole::Notification {
+            corner: if place == Place::BottomCorner {
+                Corner::BottomRight
+            } else {
+                Corner::TopRight
+            },
+            size: LogicalSize::new(BANNER_SIZE.0, BANNER_SIZE.1).ok()?,
+        },
+    )
+    .ok()?
+    .options(None)
+    .ok()?;
+    options.window_background = gpui::WindowBackgroundAppearance::Transparent;
+    if let gpui::WindowKind::LayerShell(layer) = &mut options.kind {
+        layer.margin = Some((px(12.), px(12.), px(12.), px(12.)));
+        if place == Place::Clock {
+            // Centred below the clock, wherever windows are allowed to go.
+            layer.anchor = Anchor::TOP;
+            layer.exclusive_zone = Some(px(-1.));
+            layer.margin = Some((px(super::panel::BELOW_CLOCK), px(0.), px(0.), px(0.)));
+        }
+    }
+    Some(options)
 }

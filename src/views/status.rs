@@ -1,6 +1,6 @@
 //! Cohesive quick settings: read-only host status, explicitly enabled shared audio
 //! controls, and live session quick toggles backed by real services only.
-use super::popover::Origin;
+use super::popover::{self, Origin};
 use crate::{
     notifications::{Action as NoticeAction, Handle as NoticeHandle},
     services::{
@@ -10,7 +10,7 @@ use crate::{
 };
 use bd_gui::{
     ActionAvailability, ButtonVariant, Icon, Role, action_button, col, color, icon_view,
-    keyboard_group, progress_bar, row, section_label, slider, tile, tile_title,
+    keyboard_group, presence, progress_bar, row, section_label, slider, tile, tile_title,
 };
 use gpui::{Context, WeakEntity, Window, WindowHandle, div, prelude::*, px};
 
@@ -123,7 +123,7 @@ impl StatusView {
 }
 
 impl gpui::Render for StatusView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = self.service.snapshot();
         let network_text = s.network.unwrap_or("Unavailable");
         let power_text = match (s.on_battery, s.battery) {
@@ -149,7 +149,7 @@ impl gpui::Render for StatusView {
                     .child(section_label("Quick settings"))
                     .child(
                         bd_gui::icon_button("close-status", Icon::Close, "Close", false)
-                            .on_click(|_, w, _| w.remove_window()),
+                            .on_click(|_, w, cx| presence::dismiss(w, cx)),
                     ),
             );
         // Keep connectivity, sound and session actions together.
@@ -438,11 +438,14 @@ impl gpui::Render for StatusView {
             );
         }
         let content = root.when(!s.notice.is_empty(), |d| d.child(s.notice));
-        if self.settled {
-            super::popover::settled(content)
-        } else {
-            super::popover::reveal(content, self.origin.map(|o| o.bottom), true)
-        }
+        let slide = self.origin.map(|origin| {
+            if self.settled {
+                0.
+            } else {
+                popover::slide(origin.bottom)
+            }
+        });
+        popover::present(content, slide, true, window, cx)
     }
 }
 #[derive(Default)]
@@ -463,9 +466,18 @@ impl StatusSurface {
     }
     pub(super) fn close(&mut self, cx: &mut Context<super::panel::Panel>) {
         self.active = None;
+        popover::dismiss(self.handle, cx);
+    }
+    /// Leave without a sign, once full Settings covers this popover.
+    pub(super) fn close_covered(&mut self, cx: &mut Context<super::panel::Panel>) {
+        self.active = None;
         if let Some(h) = self.handle.take() {
             let _ = h.update(cx, |_, w, _| w.remove_window());
         }
+    }
+    /// Open and not already on its way out.
+    pub(super) fn is_staying(&self, cx: &mut Context<super::panel::Panel>) -> bool {
+        self.opening || popover::is_open(self.handle, cx)
     }
     pub(super) fn refresh(&mut self, cx: &mut Context<super::panel::Panel>) {
         if let Some(h) = self.handle.take()
@@ -505,19 +517,21 @@ impl StatusSurface {
         if self.opening {
             return;
         }
-        let was = self.active.take();
-        if let Some(h) = self.handle.take() {
-            if was == Some(section) {
-                if h.update(cx, |_, w, _| w.remove_window()).is_ok() {
-                    cx.notify();
-                    return;
-                }
-            } else if h.update(cx, |_, _, cx| cx.notify()).is_ok() {
-                self.handle = Some(h);
-                self.active = Some(section);
+        if self.active == Some(section) && self.is_staying(cx) {
+            self.close(cx);
+            cx.notify();
+            return;
+        }
+        if let Some(h) = self.handle
+            && h.update(cx, |_, w, cx| {
+                presence::recall(w, cx);
                 cx.notify();
-                return;
-            }
+            })
+            .is_ok()
+        {
+            self.active = Some(section);
+            cx.notify();
+            return;
         }
         self.show(section, service, notifications, control, origin, false, cx);
     }
@@ -558,17 +572,27 @@ impl StatusSurface {
         let opening = cx.open_window(options, move |w, cx| {
             let focus = cx.focus_handle();
             w.focus(&focus, cx);
-            cx.new(|_| StatusView {
-                panel: Some(panel),
-                service,
-                notifications,
-                origin: Some(origin),
-                settled,
-                focus: Some(focus),
-                control,
-                pending_power: None,
-                power_busy: false,
-                power_notice: String::new(),
+            cx.new(|cx| {
+                // Growing into Settings also takes the keyboard, but this stays
+                // underneath until Settings covers it.
+                presence::leave_with_focus(w, cx, |view: &StatusView, cx| {
+                    view.panel
+                        .as_ref()
+                        .and_then(|panel| panel.upgrade())
+                        .is_none_or(|panel| !panel.read(cx).settings_growing())
+                });
+                StatusView {
+                    panel: Some(panel),
+                    service,
+                    notifications,
+                    origin: Some(origin),
+                    settled,
+                    focus: Some(focus),
+                    control,
+                    pending_power: None,
+                    power_busy: false,
+                    power_notice: String::new(),
+                }
             })
         });
         cx.spawn(async move |weak, cx| {

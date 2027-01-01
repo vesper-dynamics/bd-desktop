@@ -1,5 +1,6 @@
 //! Bounded session-only notification state. Payloads are plain text and actions
 //! are opaque D-Bus keys, never executable commands.
+use jiff::civil::DateTime;
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -35,6 +36,9 @@ pub struct Notice {
     pub body: String,
     pub actions: Vec<Button>,
     pub resident: bool,
+    /// Stays in view until someone deals with it.
+    pub critical: bool,
+    pub at: DateTime,
     pub expires: Option<Instant>,
 }
 
@@ -62,6 +66,8 @@ pub struct Incoming {
     pub actions: Vec<String>,
     pub timeout: i32,
     pub resident: bool,
+    pub critical: bool,
+    pub at: DateTime,
 }
 
 #[derive(Default)]
@@ -70,7 +76,8 @@ pub struct State {
     revision: u64,
     active: VecDeque<Notice>,
     history: VecDeque<History>,
-    unread: usize,
+    /// Everything up to this revision has been seen.
+    read: u64,
     dnd: bool,
 }
 fn plain(text: &str, limit: usize) -> String {
@@ -80,12 +87,79 @@ fn plain(text: &str, limit: usize) -> String {
         .take(limit)
         .collect()
 }
+/// We ask for plain text, yet some apps send the protocol's simple markup.
+fn without_markup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let name: String = rest[1..]
+            .trim_start_matches('/')
+            .chars()
+            .take_while(char::is_ascii_alphabetic)
+            .collect();
+        let known = ["b", "i", "u", "a", "img", "br"].contains(&name.as_str());
+        match rest.find('>').filter(|_| known) {
+            Some(end) => {
+                if name == "br" {
+                    out.push('\n');
+                }
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('<');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    for (code, character) in [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&apos;", "'"),
+        ("&#39;", "'"),
+        ("&amp;", "&"),
+    ] {
+        out = out.replace(code, character);
+    }
+    out
+}
+impl Notice {
+    /// The action of the notification as a whole, done by clicking it.
+    pub fn main_action(&self) -> Option<&str> {
+        self.actions
+            .iter()
+            .find(|a| a.key == "default")
+            .map(|a| a.key.as_str())
+    }
+    /// Actions that need a button of their own.
+    pub fn buttons(&self) -> impl Iterator<Item = &Button> {
+        self.actions.iter().filter(|a| a.key != "default")
+    }
+}
 impl State {
+    /// Arrived since history was last opened, and not dealt with since.
+    fn unread(&self) -> usize {
+        let missed = self.history.iter().filter(|h| h.reason == Reason::Expired);
+        self.active
+            .iter()
+            .chain(missed.map(|h| &h.notice))
+            .filter(|n| n.revision > self.read)
+            .count()
+    }
+    /// Keep a notification that someone is pointing at.
+    pub fn hold(&mut self, revision: u64, until: Instant) {
+        for notice in self.active.iter_mut().filter(|n| n.revision == revision) {
+            notice.expires = notice.expires.map(|at| at.max(until));
+        }
+    }
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             active: self.active.iter().cloned().collect(),
             history: self.history.iter().cloned().collect(),
-            unread: self.unread,
+            unread: self.unread(),
             dnd: self.dnd,
             status: String::new(),
         }
@@ -94,7 +168,7 @@ impl State {
         self.dnd = enabled;
     }
     pub fn mark_read(&mut self) {
-        self.unread = 0;
+        self.read = self.revision;
     }
     pub fn clear_history(&mut self) {
         self.history.clear();
@@ -116,7 +190,7 @@ impl State {
         for &id in &ids {
             self.close(id, None, Reason::Dismissed);
         }
-        self.unread = 0;
+        self.read = self.revision;
         ids
     }
     pub fn insert(
@@ -156,6 +230,7 @@ impl State {
             .ok_or("Notification revisions exhausted")?;
         let timeout = match input.timeout {
             0 => None,
+            -1 if input.critical => None,
             -1 => Some(Duration::from_secs(6)),
             n => Some(Duration::from_millis(n as u64)),
         };
@@ -164,9 +239,11 @@ impl State {
             revision,
             app: plain(&input.app, 80),
             summary: plain(&input.summary, 160),
-            body: plain(&input.body, 1024),
+            body: plain(&without_markup(&input.body), 1024),
             actions,
             resident: input.resident,
+            critical: input.critical,
+            at: input.at,
             expires: timeout.and_then(|d| now.checked_add(d)),
         };
         self.revision = revision;
@@ -183,7 +260,6 @@ impl State {
             }
         };
         self.active.push_back(notice);
-        self.unread = self.unread.saturating_add(1);
         Ok((id, evicted))
     }
     pub fn close(&mut self, id: u32, revision: Option<u64>, reason: Reason) -> bool {
@@ -239,6 +315,8 @@ mod tests {
             actions: vec!["open".into(), "Open".into()],
             timeout: -1,
             resident: false,
+            critical: false,
+            at: DateTime::default(),
         }
     }
     #[test]
@@ -309,6 +387,11 @@ mod tests {
         assert_eq!(s.snapshot().unread, 3);
         s.mark_read();
         assert_eq!(s.snapshot().unread, 0);
+        let (id, _) = s.insert(incoming(), now).unwrap();
+        assert_eq!(s.snapshot().unread, 1);
+        s.close(id, None, Reason::Dismissed);
+        assert_eq!(s.snapshot().unread, 0, "dismissing is reading");
+        s.clear_history();
         let dismissed = s.dismiss_app("Mail");
         assert_eq!(dismissed.len(), 2);
         assert_eq!(s.snapshot().active.len(), 1);
@@ -318,5 +401,47 @@ mod tests {
         assert_eq!(s.snapshot().history.len(), 3);
         s.clear_history();
         assert!(s.snapshot().history.is_empty());
+    }
+    #[test]
+    fn what_apps_really_send_reads_as_plain_text() {
+        for (sent, shown) in [
+            ("Finished <b>12</b> files", "Finished 12 files"),
+            ("<a href=\"x\">Tom</a> &amp; Ann<br/>bye", "Tom & Ann\nbye"),
+            ("1 < 2 and a <tag> stays", "1 < 2 and a <tag> stays"),
+            ("&amp;lt; unfinished <b", "&lt; unfinished <b"),
+        ] {
+            assert_eq!(without_markup(sent), shown);
+        }
+        let mut s = State::default();
+        let actions = ["default", "", "reply", "Reply"].map(String::from).to_vec();
+        s.insert(
+            Incoming {
+                actions,
+                ..incoming()
+            },
+            Instant::now(),
+        )
+        .unwrap();
+        let notice = &s.snapshot().active[0];
+        assert_eq!(notice.main_action(), Some("default"));
+        assert_eq!(notice.buttons().count(), 1);
+    }
+    #[test]
+    fn critical_notices_stay_and_pointed_at_ones_wait() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(60);
+        let mut s = State::default();
+        let critical = Incoming {
+            critical: true,
+            ..incoming()
+        };
+        s.insert(critical, now).unwrap();
+        s.insert(incoming(), now).unwrap();
+        let revision = s.snapshot().active[1].revision;
+        s.hold(revision, later);
+        assert!(s.expire(now + Duration::from_secs(7)).is_empty());
+        assert_eq!(s.expire(later).len(), 1);
+        assert!(s.snapshot().active[0].critical);
+        assert_eq!(s.snapshot().unread, 2, "a missed notice stays unread");
     }
 }

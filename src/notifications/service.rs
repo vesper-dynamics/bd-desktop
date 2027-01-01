@@ -41,6 +41,7 @@ impl Daemon {
             .get("resident")
             .and_then(|v| bool::try_from(v).ok())
             .unwrap_or(false);
+        let critical = hints.get("urgency").and_then(|v| u8::try_from(v).ok()) == Some(2);
         let (id, evicted) = self
             .0
             .lock()
@@ -54,6 +55,8 @@ impl Daemon {
                     actions,
                     timeout: expire_timeout,
                     resident,
+                    critical,
+                    at: jiff::Zoned::now().datetime(),
                 },
                 Instant::now(),
             )
@@ -99,6 +102,7 @@ pub(crate) enum Action {
     ClearHistory,
     MarkRead,
     SetDnd(bool),
+    Hold { revision: u64, until: Instant },
     Invoke { id: u32, revision: u64, key: String },
 }
 #[derive(Clone)]
@@ -191,6 +195,9 @@ impl Handle {
                         }
                         Some(Action::SetDnd(enabled)) => {
                             actor.lock().unwrap().set_dnd(enabled);
+                        }
+                        Some(Action::Hold { revision, until }) => {
+                            actor.lock().unwrap().hold(revision, until);
                         }
                         Some(Action::Invoke { id, revision, key }) => {
                             let result = actor.lock().unwrap().action(id, revision, &key);

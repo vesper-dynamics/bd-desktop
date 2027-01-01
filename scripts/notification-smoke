@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Real notifications arrive, can be read and answered, and popovers leave smoothly."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "bd-testkit"))
+from bd_testkit import run
+
+CLOCK, BELL, CARD, CLOSE, EMPTY = (640, 26), (711, 26), (640, 110), (826, 78), (640, 600)
+
+
+def watch(desktop, act):
+    """What the desktop looked like, every few milliseconds, while `act` ran."""
+    seen, done = [], threading.Event()
+
+    def look():
+        while not done.is_set():
+            state = desktop.state()
+            seen.append((time.monotonic(), state["mapped_layers"], state["exclusive_layer_focused"]))
+
+    thread = threading.Thread(target=look)
+    thread.start()
+    act()
+    time.sleep(0.5)
+    done.set()
+    thread.join()
+    return seen
+
+
+def test(kit):
+    kit.settings(theme="dragon")
+    # The launcher gives the real session its own bus; notifications use that one.
+    desktop = kit.desktop(shell=[kit.programs["bd-desktop"], "--panel", "--split", "--live-tasks", "--notifications"],
+                          launch=[ROOT / "baby-dragon/scripts/private-bus"])
+    desktop.wait(lambda s: s["mapped_panels"], "the bars")
+    desktop.move(*EMPTY)
+    bus, = (path for path in Path(os.environ["XDG_RUNTIME_DIR"]).glob("bd-session.*/bus")
+            if str(path) not in os.environ["DBUS_SESSION_BUS_ADDRESS"])
+    rest = desktop.state()["mapped_layers"]
+    layers = lambda extra, label: desktop.wait(lambda s: s["mapped_layers"] == rest + extra, label)
+
+    def send(*args):
+        command = ["notify-send", "-a", "Mail", *args]
+        environment = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=f"unix:path={bus}")
+        return subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, text=True)
+
+    # It can be read, and takes neither the keyboard nor room from windows.
+    before = desktop.state()
+    quiet = desktop.image("quiet")
+    send("-t", "8000", "New message", "Finished <b>12</b> files &amp; counting.\nNothing else to do.")
+    state = layers(1, "the banner")
+    assert not state["exclusive_layer_focused"] and state["work_height"] == before["work_height"]
+    box = (440, 60, 840, 130)
+    assert desktop.image("banner").crop(box).getcolors(65536) != quiet.crop(box).getcolors(65536)
+    desktop.click(*CLOSE)
+    layers(0, "the dismissed banner to leave")
+
+    # Pointing at it keeps it. Leaving it lets it go.
+    send("-t", "1500", "Short", "Gone in a moment")
+    layers(1, "the short banner")
+    desktop.move(*CARD)
+    time.sleep(3)
+    assert desktop.state()["mapped_layers"] == rest + 1, "a banner must wait while pointed at"
+    desktop.move(*EMPTY)
+    layers(0, "the short banner to leave")
+
+    # Clicking the card answers the app, here with its main action.
+    asked = send("-A", "default=Open", "-A", "later=Later", "Question", "Click me")
+    layers(1, "the question")
+    desktop.shot("question")
+    desktop.click(*CARD)
+    assert asked.communicate(timeout=5)[0].strip() == "default"
+    layers(0, "the answered question to leave")
+
+    # A critical one stays; history shows everything and replaces the banner.
+    send("-u", "critical", "Battery low", "Plug in soon")
+    layers(1, "the critical banner")
+    time.sleep(1)
+    desktop.click(*BELL)
+    desktop.wait(lambda s: s["exclusive_layer_focused"] and s["mapped_layers"] == rest + 1, "history alone")
+    desktop.shot("history")
+    desktop.key("escape")
+    layers(0, "history to close")
+
+    # Clicking elsewhere gives the keyboard back at once, while the popover leaves.
+    desktop.click(*CLOCK)
+    desktop.wait(lambda s: s["exclusive_layer_focused"], "the calendar")
+    seen = watch(desktop, lambda: desktop.click(*EMPTY))
+    leaving = [at for at, count, focused in seen if count == rest + 1 and not focused]
+    assert seen[-1][1] == rest, "the calendar must be gone"
+    assert leaving and 0.06 < leaving[-1] - leaving[0] < 0.4, leaving and leaving[-1] - leaving[0]
+    print(f"Calendar took {1000 * (leaving[-1] - leaving[0]):.0f} ms to leave, without the keyboard")
+
+    # A second thought halfway brings the same popover back.
+    desktop.click(*CLOCK)
+    desktop.wait(lambda s: s["exclusive_layer_focused"], "the calendar again")
+    press = ("down:272", "wait:20", "up:272")
+    seen = watch(desktop, lambda: desktop._input(desktop._at(*CLOCK), *press, "wait:40", *press))
+    assert all(count == rest + 1 for _, count, _ in seen), "the calendar must turn around, not reopen"
+    assert any(not focused for *_, focused in seen) and seen[-1][2], "and hold the keyboard again"
+    desktop.key("escape")
+    layers(0, "the calendar to close")
+
+
+run(test, {"bd-desktop": ["bd-desktop"]})

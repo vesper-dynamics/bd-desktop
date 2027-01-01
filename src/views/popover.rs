@@ -1,7 +1,9 @@
 //! Panel-origin geometry and restrained, one-shot presentation.
 //! All sizes and anchor offsets are logical pixels on the panel's output.
-use bd_gui::{Role, color};
-use gpui::{Animation, AnimationExt, App, IntoElement, Styled, Window, div, prelude::*, px};
+use bd_gui::{Role, color, presence};
+use gpui::{
+    Animation, AnimationExt, App, IntoElement, Styled, Window, WindowHandle, div, prelude::*, px,
+};
 
 const GAP: f32 = 4.;
 const INSET: f32 = 8.;
@@ -115,23 +117,62 @@ pub(super) fn reveal(
         .child(surface(content).with_animation(
             "panel-popover-enter",
             Animation::new(bd_gui::motion::ENTER).with_easing(gpui::ease_out_quint()),
-            move |d, progress| {
-                d.top(px(if bottom { 10. } else { -10. } * (1. - progress)))
-                    .opacity(progress)
-            },
+            move |d, progress| d.top(px(slide(bottom) * (1. - progress))).opacity(progress),
         ))
         .into_any_element()
 }
 
-/// The same popover fading in where it is, over the shrinking Settings panel.
-pub(super) fn settled(content: impl IntoElement) -> gpui::AnyElement {
-    closing(true)
-        .child(surface(content).with_animation(
-            "panel-popover-settle",
-            Animation::new(bd_gui::motion::ENTER),
-            |d, progress| d.opacity(progress),
-        ))
-        .into_any_element()
+/// A popover that opens out of its bar and returns to it, or fades in place when
+/// `slide` is zero. Without one this is an ordinary window, drawn as it is.
+/// Close it with `presence::dismiss`.
+pub(super) fn present(
+    content: impl IntoElement,
+    slide: Option<f32>,
+    escape: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let Some(slide) = slide else {
+        return content.into_any_element();
+    };
+    let moving = presence::present(surface(content), slide, window, cx);
+    closing(escape).child(moving).into_any_element()
+}
+
+/// The start of that movement, just inside the bar.
+pub(super) fn slide(bottom: bool) -> f32 {
+    if bottom { 10. } else { -10. }
+}
+
+/// Close the popover behind this handle, if there is one.
+pub(super) fn dismiss<V: gpui::Render>(handle: Option<WindowHandle<V>>, cx: &mut App) {
+    if let Some(handle) = handle {
+        let _ = handle.update(cx, |_, window, cx| presence::dismiss(window, cx));
+    }
+}
+
+/// Close an open popover or bring a leaving one back. False if it has gone.
+pub(super) fn toggle<V: gpui::Render>(handle: Option<WindowHandle<V>>, cx: &mut App) -> bool {
+    handle.is_some_and(|handle| {
+        handle
+            .update(cx, |_, window, cx| {
+                if presence::is_open(window, cx) {
+                    presence::dismiss(window, cx);
+                } else {
+                    presence::recall(window, cx);
+                }
+            })
+            .is_ok()
+    })
+}
+
+/// Whether the popover behind this handle is there and staying.
+pub(super) fn is_open<V: gpui::Render>(handle: Option<WindowHandle<V>>, cx: &mut App) -> bool {
+    handle.is_some_and(|handle| {
+        handle
+            .update(cx, |_, window, cx| presence::is_open(window, cx))
+            .unwrap_or(false)
+    })
 }
 
 fn surface(content: impl IntoElement) -> gpui::Div {
@@ -152,7 +193,7 @@ fn closing(dismiss: bool) -> gpui::Div {
             if event.keystroke.key == "escape" && !window.default_prevented() {
                 window.prevent_default();
                 cx.stop_propagation();
-                window.remove_window();
+                presence::dismiss(window, cx);
             }
         })
     })
