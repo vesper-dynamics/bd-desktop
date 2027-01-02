@@ -7,11 +7,11 @@ publish = false
 description = "Baby Dragon desktop shell on the shared GPUI foundation"
 
 [dependencies]
-bd-theme = { version = "^0.5.0", path = "../bd-theme", features = ["settings", "wallpaper"] }
+bd-theme = { version = "^0.6.0", path = "../bd-theme", features = ["settings", "wallpaper"] }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 libc = "=0.2.192"
 smallvec = "1"
-bd-gui = { version = "^0.7.0", path = "../bd-gui" }
+bd-gui = { version = "^0.8.0", path = "../bd-gui" }
 bd-search = { version = "^0.6.0", path = "../bd-search" }
 bd-collaboration = { version = "^0.6.0", path = "../bd-collaboration" }
 bd-context = { version = "^0.7.0", path = "../bd-context" }
