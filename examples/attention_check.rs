@@ -9,7 +9,7 @@ fn main() {
         let opening = cx.open_window(
             bd_gui::AppWindowSpec::standard("org.babydragon.attention.check")
                 .unwrap()
-                .options(cx, None),
+                .options(cx),
             |_, cx| cx.new(|_| AttentionView::default()),
         );
         cx.spawn(async move |cx| {

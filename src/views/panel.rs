@@ -1722,7 +1722,7 @@ fn panel_options(
         let width = (width - 24.).clamp(300., 920.);
         DesktopRole::Dock {
             edge,
-            size: bd_gui::LogicalSize::new(width, thickness).ok()?,
+            size: bd_gui::LogicalSize::try_new(width, thickness).ok()?,
             reserve_space: effective_reserve,
         }
     } else {
@@ -1732,13 +1732,13 @@ fn panel_options(
             reserve_space: effective_reserve,
         }
     };
-    let mut surface = DesktopSurface::new(namespace, role)
+    let mut surface = DesktopSurface::try_new(namespace, role)
         .ok()?
-        .transparent(hidden || floating || layout.uses_rounded_glass());
+        .with_transparent(hidden || floating || layout.uses_rounded_glass());
     if !hidden && floating {
         if effective_reserve {
             surface = surface
-                .exclusive_zone(panel_exclusive_zone(layout, true))
+                .with_exclusive_zone(panel_exclusive_zone(layout, true))
                 .ok()?;
         }
         let side = if matches!(
@@ -1750,11 +1750,11 @@ fn panel_options(
             0.
         };
         let margins = if edge == Edge::Bottom {
-            bd_gui::LayerMargins::new(0., side, 8., side).ok()?
+            bd_gui::LayerMargins::try_new(0., side, 8., side).ok()?
         } else {
-            bd_gui::LayerMargins::new(8., side, 0., side).ok()?
+            bd_gui::LayerMargins::try_new(8., side, 0., side).ok()?
         };
-        surface = surface.margins(margins);
+        surface = surface.with_margins(margins);
     }
     surface.options(None).ok()
 }
@@ -1784,7 +1784,7 @@ pub fn open_preview(cx: &mut App) {
     let opening = cx.open_window(
         AppWindowSpec::standard("org.babydragon.desktop.preview")
             .unwrap()
-            .options(cx, None),
+            .options(cx),
         move |window, cx| {
             window.set_window_title("Baby Dragon desktop preview");
             cx.new(|cx| LauncherView::new(catalog, false, window, cx))
@@ -2115,7 +2115,7 @@ pub fn open_launcher_with_mode(
     let catalog = crate::catalog::discover_with_terminal(&xdg_roots(), terminal.as_ref());
     let mut options = AppWindowSpec::standard("org.babydragon.launcher.window")
         .unwrap()
-        .options(cx, None);
+        .options(cx);
     options.window_bounds = Some(bd_gui::ui::WindowBounds::Windowed(
         bd_gui::ui::Bounds::centered(None, bd_gui::ui::size(px(540.), px(460.)), cx),
     ));

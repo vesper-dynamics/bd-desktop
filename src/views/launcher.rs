@@ -45,7 +45,7 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| {
-            TextField::new("Apps", "Search name, keyword or category…", "", 1024, cx).unwrap()
+            TextField::try_new("Apps", "Search name, keyword or category…", "", 1024, cx).unwrap()
         });
         let focus = search.read(cx).focus_handle(cx);
         window.focus(&focus, cx);

@@ -60,7 +60,7 @@ impl DockMotion {
             }
         }
         self.now = Some(now);
-        self.scales.values().any(|value| value.moving(now))
+        self.scales.values().any(|value| value.is_moving(now))
     }
 
     pub(super) fn size(&self, key: &str, base: f32) -> f32 {

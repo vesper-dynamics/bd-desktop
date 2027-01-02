@@ -220,7 +220,7 @@ impl Panel {
             },
             now,
         );
-        if !reduced && (self.info_width.moving(now) || self.info_bell.moving(now)) {
+        if !reduced && (self.info_width.is_moving(now) || self.info_bell.is_moving(now)) {
             window.request_animation_frame();
         }
         let bell = self.info_bell.value(now).clamp(0., 1.);
@@ -528,11 +528,11 @@ impl Panel {
             },
             now,
         );
-        if self.media_width.moving(now) && !cx.reduce_motion() {
+        if self.media_width.is_moving(now) && !cx.reduce_motion() {
             window.request_animation_frame();
         }
         let mini_width = self.media_width.value(now).clamp(0., max_mini);
-        if !live && !self.media_width.moving(now) {
+        if !live && !self.media_width.is_moving(now) {
             self.last_mini = None;
         }
         let media = self
@@ -600,7 +600,7 @@ impl Panel {
 }
 
 fn split_top_options(reserve: bool) -> Option<bd_gui::ui::WindowOptions> {
-    DesktopSurface::new(
+    DesktopSurface::try_new(
         "org.babydragon.split-information",
         DesktopRole::Panel {
             edge: Edge::Top,
@@ -609,9 +609,9 @@ fn split_top_options(reserve: bool) -> Option<bd_gui::ui::WindowOptions> {
         },
     )
     .ok()?
-    .transparent(true)
-    .margins(bd_gui::LayerMargins::new(TOP_GAP, 12., 0., 12.).ok()?)
-    .exclusive_zone(if reserve { TOP_GAP + TOP_HEIGHT } else { 0. })
+    .with_transparent(true)
+    .with_margins(bd_gui::LayerMargins::try_new(TOP_GAP, 12., 0., 12.).ok()?)
+    .with_exclusive_zone(if reserve { TOP_GAP + TOP_HEIGHT } else { 0. })
     .ok()?
     .options(None)
     .ok()

@@ -22,7 +22,7 @@ impl BookView {
     fn new(fixture: bool, cx: &mut Context<Self>) -> Self {
         let store = if fixture { None } else { user_store() };
         let search = cx.new(|cx| {
-            TextField::new(
+            TextField::try_new(
                 "Search activity",
                 "Find apps, workspaces or events…",
                 "",
@@ -184,10 +184,7 @@ fn stamp(ms: u64) -> String {
 impl BookView {
     fn chrome(&self, w: &Window, cx: &mut Context<Self>) -> bd_gui::ui::Div {
         use bd_gui::{Icon, drag_spacer, icon_button, icon_view, titlebar_shell};
-        let client = matches!(
-            w.window_decorations(),
-            bd_gui::ui::Decorations::Client { .. }
-        );
+        let client = bd_gui::is_client_decorated(w);
         titlebar_shell()
             .child(
                 icon_button("activity-menu", Icon::Menu, "More actions", self.menu_open).on_click(
@@ -481,7 +478,7 @@ pub fn open_activity_book(cx: &mut App, fixture: bool) {
     let opening = cx.open_window(
         AppWindowSpec::standard("org.babydragon.activity")
             .unwrap()
-            .options(cx, None),
+            .options(cx),
         move |w, cx| {
             w.set_window_title("Activity");
             cx.new(|cx| BookView::new(fixture, cx))

@@ -53,7 +53,7 @@ impl LayoutView {
             crate::catalog::discover_with_terminal(&crate::catalog::xdg_roots(), None)
         });
         let search = cx.new(|cx| {
-            TextField::new(
+            TextField::try_new(
                 "Find installed apps",
                 "Name or desktop entry ID…",
                 "",

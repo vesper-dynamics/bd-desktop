@@ -217,7 +217,7 @@ pub fn open_wallpaper(cx: &mut App) {
     if !crate::live_tasks::nested_display_selected() {
         return;
     }
-    let options = DesktopSurface::new("org.babydragon.wallpaper", DesktopRole::Background)
+    let options = DesktopSurface::try_new("org.babydragon.wallpaper", DesktopRole::Background)
         .unwrap()
         .options(None)
         .unwrap();

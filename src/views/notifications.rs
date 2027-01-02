@@ -607,10 +607,10 @@ impl Surfaces {
 }
 
 fn banner_options(place: Place) -> Option<bd_gui::ui::WindowOptions> {
-    let size = LogicalSize::new(BANNER_SIZE.0, BANNER_SIZE.1).ok()?;
+    let size = LogicalSize::try_new(BANNER_SIZE.0, BANNER_SIZE.1).ok()?;
     let surface = if place == Place::Clock {
         // Centred below the clock, wherever windows are allowed to go.
-        DesktopSurface::new(
+        DesktopSurface::try_new(
             "org.babydragon.toast",
             DesktopRole::EdgeOverlay {
                 edge: bd_gui::Edge::Top,
@@ -619,11 +619,11 @@ fn banner_options(place: Place) -> Option<bd_gui::ui::WindowOptions> {
             },
         )
         .ok()?
-        .transparent(true)
-        .exclusive_zone(-1.)
+        .with_transparent(true)
+        .with_exclusive_zone(-1.)
         .ok()?
     } else {
-        DesktopSurface::new(
+        DesktopSurface::try_new(
             "org.babydragon.toast",
             DesktopRole::Notification {
                 corner: if place == Place::BottomCorner {
@@ -635,8 +635,8 @@ fn banner_options(place: Place) -> Option<bd_gui::ui::WindowOptions> {
             },
         )
         .ok()?
-        .transparent(true)
-        .margins(bd_gui::LayerMargins::new(12., 12., 12., 12.).ok()?)
+        .with_transparent(true)
+        .with_margins(bd_gui::LayerMargins::try_new(12., 12., 12., 12.).ok()?)
     };
     surface.options(None).ok()
 }

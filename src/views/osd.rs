@@ -275,12 +275,12 @@ impl Surface {
 }
 
 fn options(bottom_panel: bool) -> Option<bd_gui::ui::WindowOptions> {
-    DesktopSurface::new(
+    DesktopSurface::try_new(
         "org.babydragon.osd",
         DesktopRole::EdgeOverlay {
             edge: bd_gui::Edge::Bottom,
             margin: if bottom_panel { 64. } else { 20. },
-            size: LogicalSize::new(300., 120.).ok()?,
+            size: LogicalSize::try_new(300., 120.).ok()?,
         },
     )
     .ok()?

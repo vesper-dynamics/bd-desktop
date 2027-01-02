@@ -30,7 +30,7 @@ fn main() {
         let opening = cx.open_window(
             bd_gui::AppWindowSpec::standard("org.babydragon.desktop.check")
                 .unwrap()
-                .options(cx, None),
+                .options(cx),
             move |window, cx| cx.new(|cx| LauncherView::new(catalog, false, window, cx)),
         );
         cx.spawn(async move |cx| {

@@ -166,7 +166,7 @@ pub fn open_attention(cx: &mut App) {
     let opening = cx.open_window(
         AppWindowSpec::standard("org.babydragon.attention")
             .unwrap()
-            .options(cx, None),
+            .options(cx),
         |window, cx| {
             window.set_window_title("Baby Dragon attention preview");
             cx.new(|cx| {

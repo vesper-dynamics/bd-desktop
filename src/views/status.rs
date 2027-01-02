@@ -260,7 +260,6 @@ impl bd_gui::ui::Render for StatusView {
                             } else {
                                 Role::Accent
                             })
-                            .wheel()
                             .when(enabled, |s| {
                                 s.on_change(cx.processor(move |this: &mut Self, value, _, cx| {
                                     this.volume(audio, value, cx)

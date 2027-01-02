@@ -72,17 +72,17 @@ pub(crate) fn layer_options(
     h: f32,
     keyboard: LayerKeyboard,
 ) -> WindowOptions {
-    DesktopSurface::new(
+    DesktopSurface::try_new(
         id,
         DesktopRole::Detached {
             edge: if bottom { Edge::Bottom } else { Edge::Top },
             offset: left,
             margin,
-            size: LogicalSize::new(w, h).unwrap(),
+            size: LogicalSize::try_new(w, h).unwrap(),
         },
     )
     .unwrap()
-    .keyboard(keyboard)
+    .with_keyboard(keyboard)
     .options(None)
     .unwrap()
 }

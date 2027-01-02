@@ -597,12 +597,12 @@ fn options_at(
             bd_gui::LayerKeyboard::Exclusive,
         ))
     } else {
-        DesktopSurface::new(
+        DesktopSurface::try_new(
             "org.babydragon.overview",
-            DesktopRole::Launcher(LogicalSize::new(width, height).ok()?),
+            DesktopRole::Launcher(LogicalSize::try_new(width, height).ok()?),
         )
         .ok()?
-        .keyboard(bd_gui::LayerKeyboard::Exclusive)
+        .with_keyboard(bd_gui::LayerKeyboard::Exclusive)
         .options(None)
         .ok()
     }
