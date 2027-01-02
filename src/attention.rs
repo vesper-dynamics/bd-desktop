@@ -86,7 +86,7 @@ impl Attention {
         };
         let ms = self.now();
         if let Some(window) = self.engine.window_mut(activity) {
-            window.include_at(
+            window.include(
                 key,
                 EntityRef::External(key.into()),
                 *label,
@@ -123,7 +123,7 @@ impl Attention {
     }
     /// Recompute the bounded working view from original history, including all alternatives.
     pub fn context(&self) -> (Vec<Vec<String>>, usize) {
-        let projected = self.engine.project_context(self.now());
+        let projected = self.engine.project(self.now());
         let groups: Vec<Vec<&str>> = projected
             .items
             .iter()

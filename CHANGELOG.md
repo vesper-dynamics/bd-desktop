@@ -1,5 +1,11 @@
 # Development
 
+## 0.5.1 · Unreleased
+
+- Use bd-collaboration 0.6 and bd-context 0.7. Behavior is unchanged.
+
+## 0.5.0
+
 - Shared native windows, panel, wallpaper, and fuzzy launcher.
 - Synthetic attention preview: stable profile, scoped context, revolving activity windows, atomic compaction and shared controls.
 

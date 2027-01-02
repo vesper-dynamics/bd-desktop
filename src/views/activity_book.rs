@@ -135,7 +135,7 @@ impl BookView {
         let Some(store) = self.store.clone() else {
             return;
         };
-        let paused = !self.book.paused();
+        let paused = !self.book.is_paused();
         self.busy = true;
         self.confirm_clear = false;
         cx.spawn(async move |weak, cx| {
@@ -242,7 +242,7 @@ impl BookView {
                     .gap_1()
                     .child(action_button(
                         "pause",
-                        if self.book.paused() {
+                        if self.book.is_paused() {
                             "Resume recording"
                         } else {
                             "Pause recording"
@@ -368,7 +368,7 @@ impl bd_gui::ui::Render for BookView {
             .min_h(px(0.))
             .p_4()
             .gap_3()
-            .when(self.book.paused(), |d| {
+            .when(self.book.is_paused(), |d| {
                 d.child(
                     row()
                         .gap_2()

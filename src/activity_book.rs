@@ -27,7 +27,7 @@ pub(crate) fn user_store() -> Option<BookStore> {
                 .filter(|p| p.is_absolute())
                 .map(|p| p.join(".local/state"))
         })?;
-    BookStore::new(state.join("baby-dragon/activity-book")).ok()
+    BookStore::try_new(state.join("baby-dragon/activity-book")).ok()
 }
 
 /// The trusted catalog supplies labels. Never use the actual window title,
@@ -177,7 +177,7 @@ impl Recorder {
                                 });
                             }
                         }
-                        if store.load().is_ok_and(|b| !b.paused()) {
+                        if store.load().is_ok_and(|b| !b.is_paused()) {
                             observations.extend(probe.sample().into_iter().map(|event| {
                                 Observation {
                                     at_ms: now_ms(),
@@ -254,7 +254,8 @@ pub(crate) fn context_packet() -> Result<Vec<u8>, &'static str> {
     rows.sort_by_key(|row| std::cmp::Reverse(row.last_ms));
     // Rank by recent observation time (ingestion order breaks ties), never
     // split a typed observation; report both view omission and source retention.
-    let view = bd_context::working::compact_ranked(&rows, 0, 15 * 1024)?;
+    let view = bd_context::working::compact_ranked(&rows, 0, 15 * 1024)
+        .map_err(|_| "Invalid projection")?;
     let packet: serde_json::Value =
         serde_json::from_slice(&view.packet).map_err(|_| "Invalid projection")?;
     serde_json::to_vec(
