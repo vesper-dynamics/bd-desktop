@@ -106,7 +106,7 @@ Start the nested compositor first and use the socket it prints, for example:
 WAYLAND_DISPLAY=bd-dragon-1 cargo run --locked -- --panel --reserve --live-tasks
 ```
 
-Live task titles are read only from that explicitly selected private nested socket, never from Plasma. Metadata updates atomically on protocol Done and disappears on Closed. The manually launched panel is read-only. When explicitly launched by bd-compositor with --shell-program, the private control capability enables task buttons and workspace pills when multiple workspaces are enabled or in use; the active window button minimizes, an inactive or minimized window button switches/restores focus.
+Live task titles are read only from that explicitly selected private nested socket, never from Plasma. Metadata updates atomically on protocol Done and disappears on Closed. The manually launched panel is read-only. When started by bd-session with --shell-program, the private control capability enables task buttons and workspace pills when multiple workspaces are enabled or in use; the active window button minimizes, an inactive or minimized window button switches/restores focus.
 
 Up/Down navigates enabled results; the compact palette launches on one deliberate Enter or click, and Escape closes it. Legacy preview retains separate review; `--single-enter` opts into direct Enter there. Holding Enter never repeatedly launches. To enable terminal entries, configure a terminal executable and any literal prefix arguments:
 

@@ -268,7 +268,7 @@ if [[ "$GALLERY_MODE" == --split* ]]; then
     audio=(--shell-arg --audio-controls)
     terminal=(--terminal-program "$EMBER" --terminal-arg -- --terminal-arg /usr/bin/sh --terminal-arg -c --terminal-arg 'read -r token; printf "%s" "$token" > "$HOME/terminal-focus-marker"; sleep 30')
 fi
-WAYLAND_DISPLAY=bd-host "$COMP" --nested --screencopy on --media-keys on "${terminal[@]}" \
+WAYLAND_DISPLAY=bd-host "${COMP//bd-compositor/bd-session}" "$COMP" --nested --screencopy on --media-keys on "${terminal[@]}" \
     --shell-program "$DESKTOP" \
     --shell-arg --panel \
     --shell-arg --panel-default-edge --shell-arg bottom \
