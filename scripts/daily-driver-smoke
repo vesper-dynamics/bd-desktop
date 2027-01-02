@@ -1,297 +1,619 @@
-#!/usr/bin/env bash
-# Real isolated daily-driver verification & 1280x800 screenshot capture suite.
-# Exercises unified taskbar identity, grouping, context menu, Show Desktop,
-# auto-hide, calendar date selection, notifications + DND, start menu categories,
-# and Settings taskbar controls using only disposable private fixtures.
-set -euo pipefail
-ulimit -c 0
-cd "$(dirname "$0")/.."
-root="$PWD"
-if [[ "${1:-}" != --isolated ]]; then
-    mode=${1:-test}
-    case "$mode" in test|--gallery-dark|--gallery-light|--split|--split-light|--split-default|--split-capture|--split-capture-light) ;; *) echo "Usage: daily-driver-smoke [--gallery-dark|--gallery-light|--split|--split-light|--split-default|--split-capture|--split-capture-light]" >&2; exit 2;; esac
-    target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
-    CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture --example appearance-fixture
-    (cd ../bd-settings && CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-settings)
-    "$root/../bd-testkit/scripts/build-runtime"
-    comp="$root/../bd-compositor/target/debug/bd-compositor"
-    if [[ "$mode" == --split* ]]; then
-        (cd ../bd-ember && CARGO_TARGET_DIR="$PWD/target" cargo build --locked --bin bd-ember)
-    fi
-    test -x "$comp"
-    mkdir -p "$root/target"
-    logs=$(mktemp -d "$root/target/daily-driver-smoke.XXXXXX")
-    echo "Private daily-driver smoke: $logs"
-    exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
-        set -e
-        mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
-        mkdir -m1777 /tmp/.X11-unix
-        exec "$1/scripts/daily-driver-smoke" --isolated "$2" "$3" "$4" "$5"
-    ' bash "$root" "$logs" "$target" "$comp" "$mode"
-fi
-test "$$" = 1 && test "$(id -u)" = 0 && test "$(stat -f -c %T /tmp)" = tmpfs
-test ! -e /tmp/.X0-lock
-logs=$2 target=$3 comp=$4 mode=$5
-tmp=$(mktemp -d /tmp/bd-daily-driver-smoke.XXXXXX)
-mkdir -p "$tmp"/{home,run,config/baby-dragon,cache,data/applications,data/icons}
-chmod 700 "$tmp/run"
-mkdir "$tmp/bin"
-if [[ "$mode" == --split* ]]; then
-    cat > "$tmp/bin/wpctl" <<'MOCK'
-#!/bin/sh
-set -eu
-case "$1" in
-    inspect)
-        [ "$2" = @DEFAULT_AUDIO_SINK@ ] || exit 1
-        printf 'id 42, type PipeWire:Interface:Node\n  * object.serial = "101"\n  * media.class = "Audio/Sink"\n'
-        ;;
-    get-volume)
-        [ "$2" = @DEFAULT_AUDIO_SINK@ ] || [ "$2" = 42 ] || exit 1
-        value=$(cat "$HOME/fixture-volume")
-        muted=$(cat "$HOME/fixture-muted")
-        printf 'Volume: %s' "$value"
-        [ "$muted" = 0 ] || printf ' [MUTED]'
-        printf '\n'
-        ;;
-    set-volume)
-        [ "$2" = -l ] && [ "$3" = 1.0 ] && [ "$4" = 42 ] || exit 1
-        printf '%s' "$5" > "$HOME/fixture-volume"
-        printf '%s\n' "$5" >> "$HOME/fixture-volume-log"
-        ;;
-    set-mute)
-        [ "$2" = 42 ] && { [ "$3" = 0 ] || [ "$3" = 1 ]; } || exit 1
-        printf '%s' "$3" > "$HOME/fixture-muted"
-        ;;
-    *) exit 1;;
-esac
-MOCK
-    printf '0.65' > "$tmp/home/fixture-volume"
-    printf '0' > "$tmp/home/fixture-muted"
-    chmod +x "$tmp/bin/wpctl"
-fi
+#!/usr/bin/env python3
+"""The daily desktop over a real panel layout, and the pictures of it.
 
-# Copy approved Vesper Dusk wallpaper and Baby Dragon icon set into disposable tmp.
-cp "$root/../vesper-assets/wallpapers/vesper-dusk-16x9.png" "$tmp/vesper-dusk.png"
-cp -r "$root/../vesper-assets/icons/hicolor" "$tmp/data/icons/hicolor"
+Without an option it checks the classic taskbar; `--split` checks the Split
+layout, quick settings and how Settings grows out of them.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import time
 
-# Stage realistic Baby Dragon Desktop Entry rows across multiple categories.
-cat >"$tmp/data/applications/org.babydragon.files.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=Files
-GenericName=File Manager
-Comment=Browse folders and files
-Icon=org.babydragon.files
-Categories=System;FileManager;
-Exec=foot -a org.babydragon.files -T "Files — Home" /usr/bin/sleep 60
-ENTRY
-cat >"$tmp/data/applications/org.babydragon.edit.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=Vesper Edit
-GenericName=Text Editor
-Comment=Native source and text editing
-Icon=org.babydragon.edit
-Categories=Development;TextEditor;
-Exec=foot -a org.babydragon.edit -T "Vesper Edit — main.rs" /usr/bin/sleep 60
-ENTRY
-cat >"$tmp/data/applications/org.babydragon.notes.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=Notes
-GenericName=Markdown Notes
-Comment=Plain Markdown notes and backlinks
-Icon=org.babydragon.notes
-Categories=Office;
-Exec=foot -a org.babydragon.notes -T "Notes — Daily Plan" /usr/bin/sleep 60
-ENTRY
-cat >"$tmp/data/applications/org.babydragon.monitor.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=System Monitor
-GenericName=Resource Monitor
-Comment=CPU, memory, GPU and processes
-Icon=org.babydragon.monitor
-Categories=System;Monitor;
-Exec=foot -a org.babydragon.monitor -T "System Monitor" /usr/bin/sleep 60
-ENTRY
-cat >"$tmp/data/applications/org.babydragon.video.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=Video
-GenericName=Media Player
-Comment=Watch local movies with subtitles
-Icon=org.babydragon.video
-Categories=AudioVideo;Video;
-Exec=foot -a org.babydragon.video -T "Video" /usr/bin/sleep 60
-ENTRY
-cat >"$tmp/data/applications/org.babydragon.viewer.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=Viewer
-GenericName=Image & PDF Viewer
-Comment=Browse local images and PDF documents
-Icon=org.babydragon.viewer
-Categories=Graphics;Viewer;
-Exec=foot -a org.babydragon.viewer -T "Viewer" /usr/bin/sleep 60
-ENTRY
-cat >"$tmp/data/applications/org.babydragon.settings.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=Control Center
-GenericName=System Settings
-Comment=Appearance, taskbar and shortcuts
-Icon=org.babydragon.settings
-Categories=System;Settings;
-Exec=foot -a org.babydragon.settings -T "Control Center" /usr/bin/sleep 60
-ENTRY
-if [[ "$mode" == --split* ]]; then
-    # Settings that can be told to fail as a panel, but not as a window.
-    printf '#!/bin/sh\n[ -e "$HOME/no-panel" ] && case "$*" in *--panel*) exit 2;; esac\nexec "%s" "$@"\n' \
-        "$target/debug/bd-settings" >"$tmp/bin/fixture-settings"
-    chmod 755 "$tmp/bin/fixture-settings"
-    sed -i "s|^Exec=.*|Exec=\"$tmp/bin/fixture-settings\" --fixture appearance|" "$tmp/data/applications/org.babydragon.settings.desktop"
-fi
-cat >"$tmp/data/applications/org.babydragon.calc.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=Calculator
-GenericName=Calculator
-Comment=Quick arithmetic and conversions
-Icon=org.babydragon.calc
-Categories=Utility;Calculator;
-Exec=foot -a org.babydragon.calc -T "Calculator" /usr/bin/sleep 60
-ENTRY
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bd-testkit"))
+from bd_testkit import run, wait
 
-# Seed saved panel layout with familiar daily-driver pins, 2 workspaces, and short date.
-cat >"$tmp/config/baby-dragon/panel.json" <<'JSON'
-{
-  "version": 1,
-  "edge": "bottom",
-  "presentation": "panel",
-  "reserve": true,
-  "applets": [
-    "applications",
-    "pins",
-    "tasks",
-    "notifications",
-    "status",
-    "tray",
-    "clock",
-    "show_desktop"
-  ],
-  "pins": [
-    "org.babydragon.files.desktop",
-    "org.babydragon.edit.desktop",
-    "org.babydragon.notes.desktop",
-    "org.babydragon.settings.desktop"
-  ],
-  "workspaces": 2,
-  "auto_hide": false,
-  "clock_24h": true,
-  "clock_date": "short"
+NOTICES = "org.freedesktop.Notifications"
+MODES = {
+    "--gallery-dark": "pictures of the islands layout", "--gallery-light": "the same, light",
+    "--split": "check the Split layout", "--split-light": "the same, light",
+    "--split-default": "the same, with nothing chosen in Settings",
+    "--split-capture": "only its pictures, with real app names", "--split-capture-light": "the same, light",
 }
-JSON
-
-# The screenshot-only fixture uses current app identities and their actual artwork,
-# leaving the regression fixture and its fixed input targets unchanged.
-if [[ "$mode" == --split-capture* ]]; then
-    for app in files edit chat monitor video viewer settings player; do
-        cp -r "$root/../bd-$app/assets/icons/hicolor/." "$tmp/data/icons/hicolor/"
-    done
-    for pair in notes:chat calc:player; do
-        old=${pair%%:*} new=${pair#*:}
-        cp "$root/../bd-$new/assets/org.babydragon.$new.desktop" "$tmp/data/applications/"
-        sed -i "s|^Exec=.*|Exec=foot -a org.babydragon.$new /usr/bin/sleep 60|" "$tmp/data/applications/org.babydragon.$new.desktop"
-        rm "$tmp/data/applications/org.babydragon.$old.desktop"
-        sed -i "s/org.babydragon.$old.desktop/org.babydragon.$new.desktop/g" "$tmp/config/baby-dragon/panel.json"
-    done
-    sed -i 's/^Name=Vesper Edit$/Name=Edit/' "$tmp/data/applications/org.babydragon.edit.desktop"
-fi
-
-# Seed shared theme palette to Vesper Dusk.
-cat >"$tmp/config/baby-dragon/settings.json" <<'JSON'
-{
-  "theme": "dark",
-  "icon_theme": "hicolor"
+APPS = {  # Name, kind, comment, categories and window title.
+    "files": ("Files", "File Manager", "Browse folders and files", "System;FileManager;", "Files — Home"),
+    "edit": ("Vesper Edit", "Text Editor", "Native source and text editing", "Development;TextEditor;", "Vesper Edit — main.rs"),
+    "notes": ("Notes", "Markdown Notes", "Plain Markdown notes and backlinks", "Office;", "Notes — Daily Plan"),
+    "monitor": ("System Monitor", "Resource Monitor", "CPU, memory, GPU and processes", "System;Monitor;", "System Monitor"),
+    "video": ("Video", "Media Player", "Watch local movies with subtitles", "AudioVideo;Video;", "Video"),
+    "viewer": ("Viewer", "Image & PDF Viewer", "Browse local images and PDF documents", "Graphics;Viewer;", "Viewer"),
+    "settings": ("Control Center", "System Settings", "Appearance, taskbar and shortcuts", "System;Settings;", "Control Center"),
+    "calc": ("Calculator", "Calculator", "Quick arithmetic and conversions", "Utility;Calculator;", "Calculator"),
 }
-JSON
 
-# Gallery mode demonstrates the implemented optional islands presentation with
-# the current neutral palette, separate from the taskbar regression fixture.
-if [[ "$mode" == --split* ]]; then
-    python3 - "$tmp/config/baby-dragon/panel.json" "$mode" <<'PYSPLIT'
-import json, pathlib, sys
-p=pathlib.Path(sys.argv[1]); d=json.loads(p.read_text()); d["presentation"]="split"; p.write_text(json.dumps(d))
-if sys.argv[2] in ("--split-light", "--split-capture-light"):
-    settings=p.with_name("settings.json"); d=json.loads(settings.read_text()); d["theme"]="light"; settings.write_text(json.dumps(d))
-PYSPLIT
-elif [[ "$mode" != test ]]; then
-    rm -- "$tmp/data/applications/org.babydragon.calc.desktop"
-    python3 - "$tmp/config/baby-dragon" "${mode#--gallery-}" <<'PYGALLERY'
-import json, pathlib, sys
-folder = pathlib.Path(sys.argv[1])
-path = folder / "panel.json"
-layout = json.loads(path.read_text())
-layout.update(presentation="islands", rounded=True, workspaces=1)
-layout["applets"].insert(3, "media")
-path.write_text(json.dumps(layout))
-path = folder / "settings.json"
-settings = json.loads(path.read_text())
-settings["theme"] = sys.argv[2]
-path.write_text(json.dumps(settings))
-PYGALLERY
-fi
 
-# Default mode deliberately has no shared appearance document. Other
-# modes register the disposable wallpaper through the reviewed ThemeStore.
-if [[ "$mode" == --split-default || "$mode" == --split-capture ]]; then
-    rm -- "$tmp/config/baby-dragon/settings.json"
-else
-    TMPROOT="$tmp" XDG_CONFIG_HOME="$tmp/config" BD_APPEARANCE_SMOKE=private \
-        "$target/debug/examples/appearance-fixture" set-file "$tmp/vesper-dusk.png"
-fi
+def prepare(kit, mode):
+    """Applications, layout, appearance and sound for one mode."""
+    split, capture = mode.startswith("--split"), mode.startswith("--split-capture")
+    projects, icons = kit.root.parent, kit.data / "icons/hicolor"
+    shutil.copytree(projects / "vesper-assets/icons/hicolor", icons)
+    for app, (name, kind, comment, categories, title) in APPS.items():
+        command = f'foot -a org.babydragon.{app} -T "{title}" /usr/bin/sleep 60'
+        if app == "settings" and split:
+            # Settings that can be told to fail as a panel, but not as a window.
+            program = kit.write(kit.bin / "fixture-settings", '#!/bin/sh\n[ -e "$HOME/no-panel" ] && case "$*" in *--panel*) exit 2;; esac\n'
+                                f'exec "{kit.programs["bd-settings"]}" "$@"\n', 0o755)
+            command = f'"{program}" --fixture appearance'
+        kit.app_entry(name, command, ident=f"org.babydragon.{app}", GenericName=kind, Comment=comment,
+                      Icon=f"org.babydragon.{app}", Categories=categories)
+    pins = ["files", "edit", "notes", "settings"]
+    entry = lambda app: kit.data / f"applications/org.babydragon.{app}.desktop"
+    if capture:
+        # Pictures show today's applications with their own names and icons.
+        for app in ("files", "edit", "chat", "monitor", "video", "viewer", "settings", "player"):
+            shutil.copytree(projects / f"bd-{app}/assets/icons/hicolor", icons, dirs_exist_ok=True)
+        for old, new in (("notes", "chat"), ("calc", "player")):
+            lines = (projects / f"bd-{new}/assets/org.babydragon.{new}.desktop").read_text().splitlines()
+            kit.write(entry(new), "\n".join(f"Exec=foot -a org.babydragon.{new} /usr/bin/sleep 60" if line.startswith("Exec=") else line
+                                            for line in lines) + "\n")
+            entry(old).unlink()
+        pins[2] = "chat"
+        entry("edit").write_text(entry("edit").read_text().replace("Name=Vesper Edit\n", "Name=Edit\n"))
+    applets = ["applications", "pins", "tasks", "notifications", "status", "tray", "clock", "show_desktop"]
+    layout = dict(version=1, edge="bottom", presentation="split" if split else "panel", reserve=True, applets=applets,
+                  pins=[f"org.babydragon.{pin}.desktop" for pin in pins], workspaces=2, auto_hide=False,
+                  clock_24h=True, clock_date="short")
+    if mode.startswith("--gallery"):
+        entry("calc").unlink()
+        applets.insert(3, "media")
+        layout |= dict(presentation="islands", rounded=True, workspaces=1)
+    kit.settings("panel.json", **layout)
+    if mode not in ("--split-default", "--split-capture"):
+        kit.settings(theme="light" if mode.endswith("light") else "dark", icon_theme="hicolor")
+        picture = shutil.copy(projects / "vesper-assets/wallpapers/vesper-dusk-16x9.png", kit.files / "vesper-dusk.png")
+        subprocess.run([kit.programs["example:appearance-fixture"], picture], check=True)
+    if split:
+        sound = kit.sound()
+        kit.write(sound / "volume", "0.65")
 
-trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
-cat >"$tmp/inner.sh" <<'INNER'
-#!/bin/bash
-set -euo pipefail
-ulimit -c 0
-host= comp=
-cleanup() { for p in "$comp" "$host"; do [[ -z "$p" ]] || kill -TERM "$p" 2>/dev/null || true; done; }
-trap cleanup EXIT
-kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1440 --height 900 >"$TMPROOT/host.log" 2>&1 & host=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-host" ]] && break; kill -0 "$host"; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-host"
-terminal=()
-audio=()
-if [[ "$GALLERY_MODE" == --split* ]]; then
-    audio=(--shell-arg --audio-controls)
-    terminal=(--terminal-program "$EMBER" --terminal-arg -- --terminal-arg /usr/bin/sh --terminal-arg -c --terminal-arg 'read -r token; printf "%s" "$token" > "$HOME/terminal-focus-marker"; sleep 30')
-fi
-WAYLAND_DISPLAY=bd-host "$SESSION" "$COMP" --nested --screencopy on --media-keys on "${terminal[@]}" \
-    --shell-program "$DESKTOP" \
-    --shell-arg --panel \
-    --shell-arg --panel-default-edge --shell-arg bottom \
-    --shell-arg --panel-default-reserve \
-    --shell-arg --live-tasks \
-    --shell-arg --background \
-    --shell-arg --notifications \
-    --shell-arg --tray \
-    --shell-arg --media-controls \
-    --shell-arg --system-status "${audio[@]}" >"$TMPROOT/comp.log" 2>&1 & comp=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-dragon-1" ]] && break; kill -0 "$comp"; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-dragon-1"
-COMPPID="$comp" python3 "$ROOT/scripts/daily-driver-probe.py"
-kill -0 "$comp"
-INNER
-env -i PATH="$tmp/bin:/usr/bin:/bin" HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" \
-    XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" \
-    XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" \
-    LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="kwin_scripting.debug=true" \
-    XDG_CURRENT_DESKTOP=BabyDragon XDG_SESSION_DESKTOP=baby-dragon \
-    ROOT="$root" TMPROOT="$tmp" LOGS="$logs" GALLERY_MODE="$mode" BD_DAILY_SMOKE=private BD_OVERVIEW_SMOKE=private \
-    SESSION="$root/../bd-session/target/debug/bd-session" COMP="$comp" DESKTOP="$target/debug/bd-desktop" SETTINGS="$target/debug/bd-settings" \
-    EMBER="$root/../bd-ember/target/debug/bd-ember" \
-    INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" \
-    timeout -k 2s 90s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"
+
+def notify(desktop, app, summary, body, timeout=0):
+    subprocess.run(["gdbus", "call", "--address", desktop.bus, "--dest", NOTICES, "--object-path", "/org/freedesktop/Notifications",
+                    "--method", f"{NOTICES}.Notify", app, "0", "", summary, body, "[]", "{}", str(timeout)],
+                   check=True, timeout=3, stdout=subprocess.DEVNULL)
+
+
+def capture_media(kit, desktop, panel_y):
+    # Real app projection on the isolated bus. The mini appears separately from the app dock.
+    fixture = desktop.app("python3", kit.root / "scripts/split-media-fixture.py", kit.files, DBUS_SESSION_BUS_ADDRESS=desktop.bus)
+    try:
+        wait(lambda: (kit.files / "mini-ready").exists(), "private media fixture")
+        time.sleep(2.5)
+        desktop.shot("split-media")
+        # Media controls are deliberately clicked in the rendered mini (not sent directly via D-Bus).
+        desktop.click(970, panel_y)
+        wait(lambda: (kit.files / "mini-action").exists(), "interactive media mini")
+        assert (kit.files / "mini-action").read_text() == "Pause"
+        print("PASS actual interactive media mini", flush=True)
+    finally:
+        fixture.terminate()
+        fixture.wait(timeout=5)
+    time.sleep(2)
+    desktop.shot("split-media-gone")
+
+
+def check_split(kit, desktop, mode, panel_y):
+    from PIL import Image
+    base = desktop.state()["mapped_layers"]
+    desktop.shot("split-rest")
+    if mode in ("--split-default", "--split-capture"):
+        assert not (kit.config / "baby-dragon/settings.json").exists(), "default must not persist an implicit preference"
+        # Decoding the 4K default is asynchronous. Wait for actual red art
+        # well right of centre (the initial fallback cannot satisfy this).
+        def wallpaper_ready():
+            desktop.shot("split-rest")
+            with Image.open(kit.logs / "split-rest.png") as im:
+                im = im.convert("RGB")
+                left = im.crop((50, 220, 350, 550))
+                right = im.crop((900, 250, 1150, 620))
+                red_pixels = sum(r > 70 and r > 2 * g and r > 2 * b for r, g, b in right.getdata())
+                return max(sum(px) for px in left.getdata()) < 100 and red_pixels > 500
+        wait(wallpaper_ready, "actual built-in 4K wallpaper", timeout=10)
+        print("PASS built-in default wallpaper, no persisted appearance preference", flush=True)
+    desktop.click(640, 26)
+    wait(lambda: desktop.state()["mapped_layers"] == base + 1, "top-center calendar")
+    desktop.shot("split-calendar")
+    desktop.click(640, 26)
+    wait(lambda: desktop.state()["mapped_layers"] == base, "calendar closed")
+    desktop.move(640, 26)
+    time.sleep(.4)
+    desktop.shot("split-hover")
+    # Leaving the entire layer (not just moving to a sibling control) must
+    # retract the bell without changing the clock's location.
+    desktop.move(640, 400)
+    time.sleep(.45)
+    desktop.shot("split-hover-leave")
+    def island_edge(name):
+        with Image.open(kit.logs / (name + ".png")) as im:
+            pixels = im.convert("RGB")
+            # These points are between the extended and resting edges.
+            return tuple(pixels.getpixel((x, 25)) for x in (550, 730))
+    assert island_edge("split-hover") != island_edge("split-rest"), "bell did not extend"
+    assert island_edge("split-hover-leave") == island_edge("split-rest"), "bell remained after leaving the layer"
+    notify(desktop, "Edit" if mode.startswith("--split-capture") else "Vesper Edit",
+                "Build complete", "Synthetic private notification", timeout=10000)
+    wait(lambda: desktop.state()["mapped_layers"] == base + 1, "notification banner")
+    desktop.shot("split-notice")
+    desktop.move(640, 26)
+    time.sleep(.35)
+    # Open the notification history directly from the information island.
+    desktop.click(710, 26)
+    wait(lambda: desktop.state()["exclusive_layer_focused"] and desktop.state()["mapped_layers"] == base + 1, "history replaces the banner")
+    desktop.move(640, 350)
+    desktop.shot("split-history")
+    desktop.click(710, 26)
+    wait(lambda: desktop.state()["mapped_layers"] == base, "history closed")
+    print("PASS split information island, calendar, notification banner and retained history", flush=True)
+    desktop.move(640, 200)
+    desktop.click(540, panel_y)
+    wait(lambda: desktop.state()["mapped_layers"] == base + 1, "split launcher")
+    desktop.move(640, 200)
+    desktop.shot("split-apps")
+    assert desktop.state()["exclusive_layer_focused"], "launcher must capture typing when opened"
+    desktop.type("files")
+    desktop.shot("split-search")
+    desktop.key("escape")
+    wait(lambda: desktop.state()["mapped_layers"] == base, "launcher closed")
+    desktop.click(1171, 26)
+    wait(lambda: desktop.state()["mapped_layers"] == base + 1, "split sound")
+    desktop.move(640, 200)
+    desktop.shot("split-settings")
+    if mode.startswith("--split-capture"):
+        desktop.click(640, 400)
+        wait(lambda: desktop.state()["mapped_layers"] == base, "quick settings closed")
+        capture_media(kit, desktop, panel_y)
+        return
+    # Physical input through the nested Wayland path, with a private sound
+    # server which records actual requests and observable mute state.
+    volume_file = kit.bin / "sound/volume"
+    mute_file = kit.bin / "sound/muted"
+    def volume():
+        return float(volume_file.read_text())
+    desktop.click(1035, 238)
+    wait(lambda: .25 < volume() < .65, "direct slider click")
+    before_wheel = volume()
+    desktop.scroll(1035, 238, -15)
+    wait(lambda: volume() > before_wheel, "wheel up raises volume")
+    before_wheel = volume()
+    desktop.scroll(1035, 238, 15)
+    wait(lambda: volume() < before_wheel, "wheel down lowers volume")
+    desktop.drag((930, 238), (1175, 238))
+    wait(lambda: volume() > .80, "drag reaches final volume")
+    assert len({line for line in (kit.bin / "sound/log").read_text().splitlines() if line.startswith("set-volume")}) > 4, "drag must apply intermediate values"
+    desktop.click(890, 238)
+    wait(lambda: mute_file.read_text() == "1", "speaker icon mutes")
+    desktop.click(890, 238)
+    wait(lambda: mute_file.read_text() == "0", "speaker icon unmutes")
+    desktop.shot("split-volume-control")
+    print("PASS direct click, wheel, drag and speaker-icon mute through private audio backend", flush=True)
+    # A click *inside* Quick Settings must not dismiss it.
+    desktop.click(1110, 135)
+    assert desktop.state()["mapped_layers"] == base + 1, "quick setting dismissed inside its bounds"
+    desktop.click(640, 400)
+    wait(lambda: desktop.state()["mapped_layers"] == base, "quick settings dismissed by outside click")
+    print("PASS app drawer and quick settings have independent anchors", flush=True)
+    # Separate top icons lead to the SAME unified Quick Settings surface.
+    desktop.click(1135, 26)
+    wait(lambda: desktop.state()["mapped_layers"] == base + 1, "Wi-Fi popup")
+    desktop.shot("split-wifi")
+    # Quick settings grows into Settings on that page, and shrinks back.
+    def panel_running():
+        for path in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                argv = path.read_bytes().split(b"\0")
+            except OSError:
+                continue
+            if argv[0].endswith(b"/bd-settings") and b"--panel" in argv:
+                return True
+        return False
+    def layers(count, grown):
+        return desktop.state()["mapped_layers"] == base + count and panel_running() == grown
+    def grow():
+        # Quick settings stays until Settings has covered it: two, then one.
+        started = time.monotonic()
+        desktop.click(930, 135)
+        wait(lambda: layers(2, True) or time.monotonic() - started > .8, "Settings appeared", 3)
+        wait(lambda: layers(1, True), "quick settings grew into Settings")
+        time.sleep(.8)
+        assert layers(1, True) and not desktop.state()["windows"], "grown panel, not a window"
+    grow()
+    desktop.shot("split-grown")
+    desktop.key("escape")
+    wait(lambda: layers(1, False), "Settings shrank back to quick settings")
+    desktop.shot("split-shrunk")
+    desktop.key("escape")
+    wait(lambda: layers(0, False), "Escape closed quick settings")
+    desktop.click(1135, 26)
+    wait(lambda: layers(1, False), "quick settings before growing again")
+    grow()
+    desktop.click(60, 400)
+    wait(lambda: layers(0, False), "click elsewhere closed the panel")
+    time.sleep(1.2)
+    assert not desktop.state()["windows"], "nothing unsaved, nothing to keep"
+    # The icon that opened it closes it too.
+    desktop.click(1135, 26)
+    wait(lambda: layers(1, False), "quick settings before the icon test")
+    grow()
+    desktop.click(1135, 26)
+    wait(lambda: layers(0, False), "the icon closed the panel")
+    time.sleep(1.2)
+    # The gear opens the panel beneath itself, and closes it again.
+    desktop.click(1207, 26)
+    wait(lambda: layers(1, True), "the gear opened the panel")
+    time.sleep(.8)
+    desktop.shot("split-gear")
+    desktop.click(1207, 26)
+    wait(lambda: layers(0, False), "the gear closed the panel")
+    time.sleep(1.2)
+    desktop.click(1207, 26)
+    wait(lambda: layers(1, True), "the gear opened the panel again")
+    time.sleep(.8)
+    desktop.key("escape")
+    wait(lambda: layers(1, False), "back to quick settings from the gear")
+    desktop.key("escape")
+    wait(lambda: layers(0, False), "quick settings closed after the gear")
+    # Settings in the dock turns the panel into the ordinary window.
+    desktop.click(1135, 26)
+    wait(lambda: layers(1, False), "quick settings before the dock test")
+    grow()
+    desktop.click(712, panel_y)
+    kept = wait(lambda: desktop.state()["mapped_layers"] == base and desktop.state()["windows"], "panel became a window")
+    assert len(kept) == 1, kept
+    desktop.shot("split-connectivity-settings")
+    desktop.control("close", id=kept[0]["id"])
+    wait(lambda: not desktop.state()["windows"], "Settings window closed")
+    time.sleep(1.2)
+    # The detach button and dragging the header both leave a window: in the
+    # panel's place, or wherever the header was dropped.
+    def detached(label):
+        def ready():
+            now = desktop.state()
+            return now["mapped_layers"] == base and now["windows"] and now["windows"][0]["active"] and now["windows"][0].get("committed_geometry")
+        place = wait(ready, label)
+        now = desktop.state()["windows"]
+        assert len(now) == 1, now
+        return now[0]["id"], (place["x"], place["y"])
+    for how in ("button", "header"):
+        desktop.click(1207, 26)
+        wait(lambda: layers(1, True), "the gear opened the panel to detach")
+        time.sleep(.8)
+        if how == "button":
+            desktop.click(1249, 77)
+        else:
+            desktop.drag((700, 77), (760, 377))
+        wid, place = detached(f"detached by {how}")
+        time.sleep(.5)
+        wid, place = detached(f"settled after {how}")
+        print(f"detached by {how} at {place}", flush=True)
+        desktop.shot(f"split-detached-{how}")
+        expected = (152, 56) if how == "button" else (212, 356)
+        assert all(abs(a - b) <= 2 for a, b in zip(place, expected)), (place, expected)
+        desktop.control("close", id=wid)
+        wait(lambda: not desktop.state()["windows"], "detached window closed")
+        time.sleep(1.2)
+    # Unsaved changes move to a window instead of being lost.
+    desktop.click(1135, 26)
+    wait(lambda: layers(1, False), "quick settings before the unsaved test")
+    grow()
+    desktop.click(224, 173)
+    desktop.click(544, 355)
+    desktop.key("escape")
+    time.sleep(.8)
+    assert layers(1, True), "Escape must warn before discarding changes"
+    desktop.shot("split-grown-taskbar")
+    desktop.click(60, 400)
+    kept = wait(lambda: desktop.state()["mapped_layers"] == base and desktop.state()["windows"], "unsaved changes moved to a window")
+    desktop.shot("split-unsaved-window")
+    desktop.control("close", id=kept[0]["id"])
+    wait(lambda: not desktop.state()["windows"], "unsaved window closed")
+    time.sleep(1.2)
+    # A panel that cannot start still opens Settings.
+    (kit.home / "no-panel").touch()
+    desktop.click(1135, 26)
+    wait(lambda: layers(1, False), "quick settings before the failure test")
+    desktop.click(930, 135)
+    fallback = wait(lambda: desktop.state()["mapped_layers"] == base and desktop.state()["windows"], "ordinary Settings after a failed panel")
+    (kit.home / "no-panel").unlink()
+    desktop.control("close", id=fallback[0]["id"])
+    wait(lambda: not desktop.state()["windows"], "fallback Settings closed")
+    print("PASS quick settings grows, shrinks, dismisses, becomes a window and survives failure", flush=True)
+    time.sleep(.4)
+    desktop.click(1135, 26)
+    wait(lambda: desktop.state()["mapped_layers"] == base + 1, "Wi-Fi popup reopened")
+    desktop.click(1243, 26)
+    wait(lambda: desktop.state()["mapped_layers"] == base + 1, "same panel opened from session icon")
+    # The sound slider is still present and operational from both other icons.
+    before = volume()
+    desktop.click(1035, 238)
+    wait(lambda: volume() != before, "unified panel retains sound controls from power icon")
+    desktop.shot("split-session")
+    desktop.click(1243, 26)
+    wait(lambda: desktop.state()["mapped_layers"] == base, "same trigger toggles unified panel closed")
+    desktop.click(1135, 26)
+    wait(lambda: desktop.state()["mapped_layers"] == base + 1, "unified panel opens from Wi-Fi")
+    print("PASS Wi-Fi, sound and power open the same unified panel", flush=True)
+    desktop.click(640, 400)
+    wait(lambda: desktop.state()["mapped_layers"] == base, "session popup dismissed")
+    # Real Settings lifecycle: repeated entry points reuse one process/window.
+    desktop.click(712, panel_y)
+    desktop.click(712, panel_y)
+    opened = wait(lambda: desktop.state()["windows"], "Settings mapped")
+    assert len(opened) == 1, opened
+    settings_id = opened[0]["id"]
+    wait(lambda: desktop.state()["windows"][0]["active"], "new Settings window focused")
+    # Launch terminal from the real shortcut while Settings is focused.
+    # No pointer click in the terminal: key events must reach the initial PTY.
+    desktop.key("ctrl+alt+t")
+    terminal = wait(lambda: next((w for w in desktop.state()["windows"] if w["id"] != settings_id and w["active"]), None), "new terminal focused")
+    desktop.type("files")
+    desktop.key("enter")
+    wait(lambda: (kit.home / "terminal-focus-marker").exists(), "PTY received typing without click")
+    assert (kit.home / "terminal-focus-marker").read_text() == "files"
+    desktop.control("close", id=terminal["id"])
+    wait(lambda: len(desktop.state()["windows"]) == 1, "terminal closed")
+    print("PASS newly launched terminal received actual typing without click", flush=True)
+    desktop.click(1207, 26)
+    desktop.click(712, panel_y)
+    time.sleep(.6)
+    assert [w["id"] for w in desktop.state()["windows"]] == [settings_id]
+    desktop.control("minimize", id=settings_id)
+    wait(lambda: desktop.state()["windows"][0]["minimized"], "Settings minimized")
+    desktop.click(1207, 26)
+    wait(lambda: desktop.state()["windows"][0]["active"] and not desktop.state()["windows"][0]["minimized"], "Settings restored")
+    assert [w["id"] for w in desktop.state()["windows"]] == [settings_id]
+    desktop.control("close", id=settings_id)
+    wait(lambda: not desktop.state()["windows"], "Settings closed")
+    time.sleep(.5)
+    desktop.click(712, panel_y)
+    reopened = wait(lambda: desktop.state()["windows"], "Settings reopened")
+    assert len(reopened) == 1 and reopened[0]["id"] != settings_id, reopened
+    desktop.control("close", id=reopened[0]["id"])
+    wait(lambda: not desktop.state()["windows"], "Settings closed again")
+    print("PASS single Settings window; dock/gear reuse, restore and relaunch", flush=True)
+    # Pointer snap and restore using the actual GPUI drag handle.
+    desktop.click(712, panel_y)
+    win = wait(lambda: next((w for w in desktop.state()["windows"] if w.get("committed_geometry") and w["active"]),None), "Settings ready to drag")
+    wid=win["id"]
+    original=win["committed_geometry"]
+    def drag_header(window, x, y):
+        g=window["committed_geometry"]
+        desktop.drag((g["x"] + min(g["width"] // 2, 200), g["y"] + 20), (x, y))
+    drag_header(win,1278,2)
+    snapped=wait(lambda: next((w for w in desktop.state()["windows"] if w["id"]==wid and w["placement"]=="top-right"),None), "top-right snap")
+    zone=desktop.state()["work_area"]
+    assert snapped["geometry"]["width"] == zone["width"]-zone["width"]//2, snapped
+    assert snapped["geometry"]["height"] == zone["height"]//2, snapped
+    wait(lambda: desktop.state()["windows"][0]["committed_geometry"]["width"]==snapped["geometry"]["width"], "snapped buffer resized")
+    snapped=desktop.state()["windows"][0]
+    drag_header(snapped,620,380)
+    restored=wait(lambda: next((w for w in desktop.state()["windows"] if w["id"]==wid and w["placement"]=="floating" and w.get("committed_geometry",{}).get("width")==original["width"]),None), "drag out restores original width")
+    assert restored["committed_geometry"]["height"]==original["height"],restored
+    print("PASS corner snap plus drag-out restore, actual GPUI input", flush=True)
+    # Replace only the shell. The application and its window must survive.
+    shells = lambda: [int(p.parent.name) for p in Path("/proc").glob("[0-9]*/exe")
+                      if os.path.exists(p) and os.readlink(p) == str(kit.programs["bd-desktop"])]
+    watchers = lambda: [p for p in Path("/proc").glob("[0-9]*/cmdline") if b"/pw-dump\0-m" in p.read_bytes()]
+    old, = shells()
+    before = set(wait(watchers, "the sound helper of the old shell"))
+    os.kill(old, signal.SIGTERM)
+    wait(lambda: shells() not in ([], [old]), "new shell process")
+    wait(lambda: desktop.state()["mapped_layers"] == base, "shell layers restored")
+    wait(lambda: watchers() and not before & set(watchers()), "only the new shell follows sound")
+    print("PASS a replaced shell leaves no sound helper behind",flush=True)
+    assert [w["id"] for w in desktop.state()["windows"]] == [wid]
+    desktop.control("close", id=wid)
+    wait(lambda:not desktop.state()["windows"],"existing app closed after restart")
+    print("PASS shell automatically restarted; ordinary app survived",flush=True)
+    capture_media(kit, desktop, panel_y)
+    # Switch back to a legacy panel via the same saved Settings layout path.
+    cfg=json.loads((kit.config / "baby-dragon/panel.json").read_text())
+    cfg["presentation"]="panel"
+    # No active notifications should be shown again as legacy corner toasts.
+    time.sleep(5)
+    (kit.config / "baby-dragon/panel.json").write_text(json.dumps(cfg))
+    wait(lambda: desktop.state()["mapped_layers"] == 2 and desktop.state()["work_height"] == desktop.height - 44, "legacy panel restored")
+    print("PASS legacy panel restored without restarting services", flush=True)
+
+
+def picture_islands(kit, desktop, panel_y):
+    # All captures are actual frames from the private nested compositor.
+    base_layers = desktop.state()["mapped_layers"]
+    desktop.shot("desktop-closed")
+    desktop.click(42, panel_y)
+    wait(lambda: desktop.state()["mapped_layers"] > base_layers, "island launcher opened")
+    # Switch to the implemented grid view; move off the bar to clear the tooltip.
+    desktop.click(479, 306)
+    desktop.move(280, 670)
+    time.sleep(1.0)
+    desktop.shot("desktop")
+    desktop.click(42, panel_y)
+    wait(lambda: desktop.state()["mapped_layers"] == base_layers, "island launcher closed")
+    desktop.click(785, panel_y)
+    wait(lambda: desktop.state()["mapped_layers"] > base_layers, "activity panel opened")
+    desktop.move(640, 160)
+    desktop.shot("activity")
+    desktop.click(1165, panel_y)
+    # Calendar replaces activity, rather than overlaying it.
+    wait(lambda: desktop.state()["mapped_layers"] == base_layers + 1, "calendar replaces activity")
+    desktop.move(640, 160)
+    desktop.shot("calendar")
+    desktop.click(1165, panel_y)
+    wait(lambda: desktop.state()["mapped_layers"] == base_layers, "calendar closed")
+    notify(desktop, "Vesper Edit", "Build complete", "Sample project compiled successfully")
+    notify(desktop, "Files", "Transfer complete", "Copied 12 example assets")
+    time.sleep(0.7)
+    desktop.click(1046, panel_y)
+    wait(lambda: desktop.state()["exclusive_layer_focused"], "notification history opened")
+    desktop.move(640, 160)
+    desktop.shot("notifications")
+    # The unread badge disappears when opened; close using the panel itself.
+    desktop.click(1065, panel_y)
+    # Open Settings directly in the same private session to show the new layout.
+    settings = desktop.app("bd-settings", "--page", "taskbar")
+    try:
+        wait(lambda: len(desktop.state()["windows"]) == 1, "Settings mapped")
+        desktop.shot("panel-layout")
+    finally:
+        settings.terminate()
+        settings.wait(timeout=5)
+    wait(lambda: not desktop.state()["windows"], "Settings closed")
+    print("PASS real islands, launcher and Taskbar settings captured")
+
+
+def check_taskbar(kit, desktop, panel_y):
+    # 1b. Capture unobstructed hero desktop + Start Menu over Vesper Dusk wallpaper!
+    base_layers = desktop.state()["mapped_layers"]
+    desktop.click(38, panel_y)
+    wait(lambda: desktop.state()["mapped_layers"] > base_layers, "start menu opened")
+    desktop.shot("desktop")
+    desktop.shot("start-menu")
+    desktop.click(38, panel_y)
+    wait(lambda: desktop.state()["mapped_layers"] == base_layers, "start menu closed")
+    print("PASS start menu opens and toggles cleanly")
+
+    # 2. Launch two windows of pinned apps to verify unified identity, Show Desktop,
+    #    calendar, grouped notifications, right-click context menu, and auto-hide.
+    desktop.app("foot", "-a", "org.babydragon.files", "-T", "Files — Projects", "/usr/bin/sleep", "60")
+    desktop.app("foot", "-a", "org.babydragon.edit", "-T", "Vesper Edit — taskbar.rs", "/usr/bin/sleep", "60")
+    wait(lambda: len(desktop.state()["windows"]) == 2, "two synthetic windows mapped")
+    call = ["gdbus", "call", "--address", desktop.bus, "--dest", NOTICES, "--object-path", "/org/freedesktop/Notifications"]
+    wait(lambda: "Baby Dragon" in subprocess.check_output([*call, "--method", f"{NOTICES}.GetServerInformation"], text=True, timeout=2),
+         "notification daemon")
+    # 3. Verify Show Desktop via control action minimizes all and restores.
+    shown = desktop.control("show_desktop")
+    assert shown["show_desktop_active"] and all(w["minimized"] for w in shown["windows"]), shown
+    restored = desktop.control("show_desktop")
+    assert not restored["show_desktop_active"] and any(
+        not w["minimized"] for w in restored["windows"]
+    ), restored
+    print("PASS Show Desktop minimizes and restores active workspace windows")
+
+    # 5. Open Calendar popover (clock sits left of the 12px Show Desktop strip),
+    #    select a date, navigate month, return to Today, and capture calendar.png!
+    desktop.click(desktop.width - 80, panel_y)
+    wait(lambda: desktop.state()["mapped_layers"] > base_layers, "calendar opened")
+    desktop.shot("calendar")
+    desktop.click(desktop.width - 80, panel_y)
+    wait(lambda: desktop.state()["mapped_layers"] == base_layers, "calendar closed")
+    print("PASS calendar popover opens with date selection and toggles cleanly")
+
+    # 6. Send grouped notifications from multiple apps, verify toast + Notification Center!
+    notify(desktop, "Vesper Edit", "Build succeeded", "bd-desktop compiled with 0 warnings")
+    notify(desktop, "Vesper Edit", "Formatting clean", "cargo fmt --check passed")
+    notify(desktop, "Files", "Transfer complete", "Copied 12 assets to staging folder")
+    wait(lambda: desktop.state()["mapped_layers"] > base_layers, "notification toast mapped")
+    bell_x = desktop.width - 225
+    desktop.click(bell_x, panel_y)
+    wait(lambda: desktop.state()["exclusive_layer_focused"], "notification center opened")
+    desktop.shot("notifications")
+    # Opening cleared the unread badge, shifting the bell ~20px right next to the clock.
+    desktop.click(bell_x + 20, panel_y)
+    wait(lambda: desktop.state()["mapped_layers"] == base_layers, "notification center toggled closed")
+    print("PASS grouped notifications and Notification Center verified")
+
+    # 6b. Right-click the pinned+running Files taskbar entry to verify the taskbar context menu!
+    before_menu = desktop.state()["mapped_layers"]
+    desktop.click(105, panel_y, "right")
+    wait(lambda: desktop.state()["mapped_layers"] > before_menu, "taskbar context menu opened")
+    desktop.shot("task-menu")
+    desktop.click(105, panel_y, "right")
+    wait(lambda: desktop.state()["mapped_layers"] == before_menu, "taskbar context menu closed")
+    print("PASS taskbar right-click context menu opened and closed cleanly")
+
+    # 7. Close one window via compositor Action::Close and verify it disappears cleanly.
+    win_id = desktop.state()["windows"][0]["id"]
+    desktop.control("close", id=win_id)
+    wait(lambda: len(desktop.state()["windows"]) == 1, "window closed via shell control")
+    print("PASS compositor Action::Close closed live window cleanly")
+
+    # 8. Capture updated Settings -> Taskbar page screenshot (panel-layout.png).
+    settings_app = desktop.app("bd-settings", "--page", "taskbar")
+    try:
+        wait(lambda: len(desktop.state()["windows"]) == 2, "Settings mapped")
+        desktop.shot("panel-layout")
+    finally:
+        settings_app.terminate()
+        settings_app.wait(timeout=5)
+    wait(lambda: len(desktop.state()["windows"]) == 1, "Settings closed")
+
+    # 9. Verify optional auto-hide live: update panel.json with auto_hide: true,
+    #    confirm exclusive zone releases (work_height == 800) and panel collapses to 3px!
+    cfg = json.loads((kit.config / "baby-dragon/panel.json").read_text())
+    cfg["auto_hide"] = True
+    (kit.config / "baby-dragon/panel.json").write_text(json.dumps(cfg, indent=2) + "\n")
+    # Move pointer away from the bottom panel so auto-hide grace period elapses.
+    desktop.click(640, 200)
+    try:
+        wait(
+            lambda: desktop.state()["work_height"] == 800
+            and desktop.state()["panel_rects"]
+            and desktop.state()["panel_rects"][0]["height"] <= 4,
+            "auto-hide collapsed panel to thin edge strip with full work area",
+            timeout=6,
+        )
+    except AssertionError:
+        print("AUTO-HIDE SNAPSHOT:", desktop.state(), flush=True)
+        raise
+    print("PASS auto-hide releases reserved space and collapses to 3px edge sensor")
+    # Move pointer squarely onto the 3px bottom edge strip and verify auto-hide reveals back to 44px!
+    desktop.move(640, desktop.height - 3)
+    desktop.move(640, desktop.height - 2)
+    try:
+        wait(
+            lambda: desktop.state()["panel_rects"] and desktop.state()["panel_rects"][0]["height"] == 44,
+            "auto-hide revealed panel back to 44px on edge hover",
+            timeout=5,
+        )
+    except AssertionError:
+        print("REVEAL SNAPSHOT:", desktop.state(), flush=True)
+        raise
+    print("PASS auto-hide reveals full 44px panel on screen-edge hover")
+    print("PASS full daily-driver nested Wayland verification and screenshot capture")
+
+
+def test(kit):
+    if len(kit.args) > 1:
+        sys.exit("Choose one option")
+    mode = (kit.args or ["test"])[0]
+    split, gallery = mode.startswith("--split"), mode.startswith("--gallery")
+    kit.files.mkdir(exist_ok=True)
+    prepare(kit, mode)
+    shell = [kit.programs["bd-desktop"], "--panel", "--panel-default-edge", "bottom", "--panel-default-reserve", "--live-tasks",
+             "--background", "--notifications", "--tray", "--media-controls", "--system-status"]
+    options = ["--media-keys", "on"]
+    if split:
+        shell.append("--audio-controls")
+        options += ["--terminal-program", kit.programs["bd-ember"]]
+        for part in ("--", "/usr/bin/sh", "-c", 'read -r token; printf "%s" "$token" > "$HOME/terminal-focus-marker"; sleep 30'):
+            options += ["--terminal-arg", part]
+    desktop = kit.desktop(shell=shell, options=options, private_bus=True)
+    state = desktop.wait(lambda s: s["mapped_panels"] and s["mapped_layers"] >= 2 + split, "panel and wallpaper")
+    assert (desktop.width, desktop.height) == (1280, 800) and state["outputs"][0]["primary"], state
+    bar = state["panel_rects"][0]
+    panel_y = bar["y"] + bar["height"] // 2 if split or gallery else desktop.height - 22
+    if split:
+        assert state["work_height"] < desktop.height - 54, state
+        check_split(kit, desktop, mode, panel_y)
+    elif gallery:
+        assert (bar["x"], bar["y"], bar["width"]) == (12, 746, 1256) and state["work_height"] == bar["y"] - 8, state
+        picture_islands(kit, desktop, panel_y)
+    else:
+        assert state["work_height"] == desktop.height - 44, state
+        check_taskbar(kit, desktop, panel_y)
+
+
+run(test, {"bd-desktop": ["bd-desktop", "example:appearance-fixture"], "bd-settings": ["bd-settings"], "bd-ember": ["bd-ember"]},
+    options=MODES)

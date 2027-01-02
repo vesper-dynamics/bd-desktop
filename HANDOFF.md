@@ -4,9 +4,16 @@ Updated 2027-01-02.
 
 ## True now
 
-- Dragon and Light Split tests build the runtime, open a terminal with
-  Ctrl+Alt+T from Settings and verify typing without clicking.
-- Audio helpers run without session secrets and with bounded output and time.
+- Network, sound, battery, power and drives come from bd-system, by watching. An
+  action asks silently first; if a password is needed, quick settings closes and
+  the system's own prompt follows. A refusal stays visible as a sentence.
+- App discovery, launching and file associations build without the interface
+  (`--no-default-features`), and `scripts/check` proves it.
+- Log out works in nested desktops and ends only those. Lock, restart and shut
+  down appear in native sessions only.
+- All graphical tests run in bd-testkit with stand-in services. `desktop-smoke`
+  covers a whole session: start, launch, typing, switching, services, a replaced
+  shell and log out.
 - One panel process owns the shell. Split is the main layout: workspaces left,
   clock and notices centre, status right, dock below. Panel, dock and islands remain.
 - Super+Space and the dock open the same app search. Pinned apps open with one click.
@@ -34,10 +41,11 @@ Updated 2027-01-02.
 - "New window…" in a dock menu still asks for confirmation.
 - With no status services running, the gear opens Settings as an ordinary window.
 - Growing and detaching with file pickers or password prompts has no graphical test.
+- Lock, restart, shut down and every action on real services are tested with fakes only.
 - One monitor only. No window thumbnails, brightness or Bluetooth controls.
 - Search finds apps only: no files, sums or commands.
 
 ## Next
 
-- Move the copied test harness into `bd-testkit`.
+- With the user present, try each control on a real computer.
 - Bluetooth in quick settings, once Settings can pair.

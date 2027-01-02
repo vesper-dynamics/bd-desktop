@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""The whole desktop by hand: start, launch, type, switch, services, shell restart and log out.
+
+Every service is a stand-in on a private bus, and the desktop runs on a virtual screen.
+"""
+from pathlib import Path
+import os
+import signal
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bd-testkit"))
+from bd_testkit import run, wait
+
+QUICK_SETTINGS, DRIVE_BUTTON = (1171, 26), (1216, 316)
+UPOWER = "/org/freedesktop/UPower/devices/DisplayDevice", "org.freedesktop.UPower.Device"
+
+
+def test(kit):
+    kit.settings(theme="dragon")
+    for name in ("First", "Second"):
+        typed = kit.files / name
+        kit.write(typed, "")
+        kit.command(f"note-{name}", f"#!/bin/sh\nexec foot -a {name} -T {name} sh -c 'cat >{typed}'\n")
+        kit.app_entry(name, kit.bin / f"note-{name}")
+    sound, system = kit.sound(), kit.system()
+    desktop = kit.desktop(shell=[kit.programs["bd-desktop"], "--split", "--panel", "--reserve", "--live-tasks", "--notifications",
+                                 "--background", "--system-status", "--audio-controls"],
+                          private_bus=True)
+    desktop.wait(lambda s: s["mapped_panels"], "the bars")
+    time.sleep(1)
+    bars = desktop.state()["mapped_layers"]
+    settled = lambda label: desktop.wait(lambda s: s["mapped_layers"] == bars, label)
+    print("PASS startup", flush=True)
+
+    # Two apps from the launcher; each gets the keyboard, and only it.
+    active = lambda s: [w["id"] for w in s["windows"] if w["active"]]
+    windows = {}
+
+    def launch(name):
+        # The dock stays centred, so its first button moves with every app.
+        desktop.click(629 - 21 * len(windows), 768)
+        desktop.wait(lambda s: s["exclusive_layer_focused"], "the launcher")
+        desktop.type(name.lower())
+        time.sleep(0.5)
+        desktop.key("enter")
+        time.sleep(0.5)
+        desktop.image(f"launch-{name}")
+
+    for count, name in enumerate(("First", "Second"), 1):
+        launch(name)
+        desktop.windows(count)
+        windows[name], = {w["id"] for w in desktop.state()["windows"]} - set(windows.values())
+        desktop.wait(lambda s: active(s) == [windows[name]], f"{name} to have the keyboard")
+        desktop.type(name.lower())
+        desktop.key("enter")
+        wait(lambda: (kit.files / name).read_text() == f"{name.lower()}\n", f"{name} to get what was typed")
+    print("PASS launch and window focus", flush=True)
+
+    # Switch with the keyboard and by workspace.
+    desktop.key("alt+tab")
+    desktop.wait(lambda s: active(s) == [windows["First"]], "switching back")
+    desktop.type("again")
+    desktop.key("enter")
+    wait(lambda: (kit.files / "First").read_text() == "first\nagain\n", "typing to follow the switch")
+    desktop.control("workspace", index=1)
+    desktop.wait(lambda s: s["workspace"] == 1 and not active(s), "an empty workspace")
+    desktop.control("workspace", index=0)
+    desktop.wait(lambda s: s["workspace"] == 0 and active(s), "the windows again")
+    print("PASS switching", flush=True)
+
+    def asked(*expected):
+        seen = []
+        wait(lambda: seen.extend(system.asked()) or seen == list(expected), f"{expected}, not {seen}")
+        time.sleep(0.5)
+
+    # Quick settings follows the services while it is open.
+    desktop.click(*QUICK_SETTINGS)
+    desktop.wait(lambda s: s["mapped_layers"] == bars + 1, "quick settings")
+    time.sleep(0.6)
+    area = (852, 50, 1272, 560)
+    look = lambda name: desktop.image(name).crop(area).tobytes()
+    before = look("services")
+    system.plug_in()
+    time.sleep(0.6)
+    assert look("drive") != before, "a new drive must show"
+    system.mode("disks", "deny")
+    desktop.click(*DRIVE_BUTTON)
+    time.sleep(1)
+    look("mount-denied")
+    assert system.asked() == []
+    system.mode("disks", "normal")
+    desktop.click(*DRIVE_BUTTON)
+    asked("disks Mount sdz")
+    look("mounted")
+    desktop.click(*DRIVE_BUTTON)
+    time.sleep(1)
+    look("ejected")
+    asked("disks Unmount sdz", "disks PowerOff Stick")
+    look("ejected")
+    system.set("power", *UPOWER, Percentage=38.0)
+    (sound / "volume").write_text("0.20")
+    time.sleep(0.6)
+    look("changed")
+    for service in ("network", "power"):
+        system.stop(service)
+    (sound / "absent").touch()
+    time.sleep(1)
+    look("stopped")
+    (sound / "absent").unlink()
+    for service in ("network", "power"):
+        system.start(service)
+    time.sleep(1)
+    look("back")
+    print("PASS service states, a refused and a working drive", flush=True)
+
+    # The shell can be replaced without touching anyone's windows.
+    shells = lambda: [int(p.parent.name) for p in Path("/proc").glob("[0-9]*/exe")
+                      if os.path.exists(p) and os.readlink(p) == str(kit.programs["bd-desktop"])]
+    helpers = lambda: {p.parent.name for p in Path("/proc").glob("[0-9]*/cmdline") if b"pw-dump\0-m" in p.read_bytes()}
+    old, orphans = shells()[0], helpers()
+    os.kill(old, signal.SIGKILL)
+    wait(lambda: shells() not in ([], [old]), "another shell")
+    desktop.credentials = wait(desktop._credentials, "its connection")
+    settled("the bars of the new shell")
+    assert {w["id"] for w in desktop.state()["windows"]} == set(windows.values())
+    time.sleep(1)
+    desktop.click(*QUICK_SETTINGS)
+    desktop.wait(lambda s: s["mapped_layers"] == bars + 1, "quick settings of the new shell")
+    time.sleep(0.6)
+    look("restarted")
+    # What a killed shell leaves behind ends with the next change it would report.
+    (sound / "volume").write_text("0.30")
+    wait(lambda: orphans and not orphans & helpers(), "the old shell's helper to end")
+    print("PASS shell restart keeps the windows", flush=True)
+
+    # Log out asks every app to close and ends this session, not the computer.
+    desktop.click(911, 317)
+    wait(lambda: desktop.session.poll() is not None, "the session to end", 20)
+    assert desktop.session.returncode == 0, desktop.session.returncode
+    assert system.asked() == [] and kit.children[0].poll() is None, "nothing around the session may end"
+    wait(lambda: not shells() and not helpers(), "the shell and its helper to end")
+    print("PASS nested log out", flush=True)
+
+
+run(test, {"bd-desktop": ["bd-desktop"]})

@@ -1,13 +1,13 @@
 """Private, metadata-only synthetic MPRIS fixture; no sound, files or host bus."""
-import os
 import pathlib
+import sys
 import dbus
 import dbus.service
 from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
 
-root = pathlib.Path(os.environ["TMPROOT"])
-assert os.environ["BD_DAILY_SMOKE"] == "private" and root.name.startswith("bd-daily-driver-smoke.")
+root = pathlib.Path(sys.argv[1])
+assert str(root).startswith("/tmp/bd-testkit/")
 DBusGMainLoop(set_as_default=True)
 bus = dbus.SessionBus()
 name = dbus.service.BusName("org.mpris.MediaPlayer2.bd_player", bus)

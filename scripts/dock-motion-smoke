@@ -1,64 +1,56 @@
-#!/usr/bin/env bash
-# Measure real Split dock icon pixels and click targets with a virtual pointer.
-set -euo pipefail
-ulimit -c 0
-cd "$(dirname "$0")/.."
-root="$PWD"
-if [[ "${1:-}" != --isolated ]]; then
-    target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
-    CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture
-    "$root/../bd-testkit/scripts/build-runtime"
-    comp="$root/../bd-compositor/target/debug/bd-compositor"
-    test -x "$comp"
-    mkdir -p "$root/target"
-    logs=$(mktemp -d "$root/target/dock-motion-smoke.XXXXXX")
-    echo "Private dock motion smoke: $logs"
-    exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
-        set -e
-        mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
-        mkdir -m1777 /tmp/.X11-unix
-        exec "$1/scripts/dock-motion-smoke" --isolated "$2" "$3" "$4"
-    ' bash "$root" "$logs" "$target" "$comp"
-fi
-test "$$" = 1 && test "$(id -u)" = 0 && test "$(stat -f -c %T /tmp)" = tmpfs
-test ! -e /tmp/.X0-lock
-logs=$2 target=$3 comp=$4
-tmp=$(mktemp -d /tmp/bd-panel-layout-smoke.XXXXXX)
-mkdir -p "$tmp"/{home,run,config,cache,data/applications}
-mkdir -p "$tmp/config/baby-dragon" "$tmp/data/icons/hicolor/32x32/apps"
-printf '[Icon Theme]\nName=hicolor\nDirectories=32x32/apps\n[32x32/apps]\nSize=32\nType=Fixed\n' > "$tmp/data/icons/hicolor/index.theme"
-for fixture in red green blue yellow; do
-    cat >"$tmp/data/applications/org.fixture.$fixture.desktop" <<ENTRY
-[Desktop Entry]
-Type=Application
-Name=Fixture $fixture
-Icon=fixture-$fixture
-Exec=foot -T "Fixture $fixture" /usr/bin/sleep 40
-ENTRY
-    printf '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="%s"/></svg>\n' "$fixture" >"$tmp/data/icons/hicolor/32x32/apps/fixture-$fixture.svg"
-done
-cat >"$tmp/config/baby-dragon/panel.json" <<'JSON'
-{"version":1,"edge":"bottom","presentation":"split","reserve":false,"applets":["applications","pins","tasks"],"pins":["org.fixture.red.desktop","org.fixture.green.desktop","org.fixture.blue.desktop","org.fixture.yellow.desktop"]}
-JSON
-cat >"$tmp/config/baby-dragon/settings.json" <<'JSON'
-{"theme":"dragon","icon_theme":"hicolor"}
-JSON
-chmod 700 "$tmp/run"
-trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
-cat >"$tmp/inner.sh" <<'INNER'
-#!/bin/bash
-set -euo pipefail
-ulimit -c 0
-host= comp=
-cleanup() { for p in "$comp" "$host"; do [[ -z "$p" ]] || kill -TERM "$p" 2>/dev/null || true; done; }
-trap cleanup EXIT
-kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1440 --height 900 >"$TMPROOT/host.log" 2>&1 & host=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-host" ]] && break; kill -0 "$host"; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-host"
-WAYLAND_DISPLAY=bd-host "$SESSION" "$COMP" --nested --screencopy on --shell-program "$DESKTOP" --shell-arg --panel --shell-arg --split --shell-arg --live-tasks >"$TMPROOT/comp.log" 2>&1 & comp=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-dragon-1" ]] && break; kill -0 "$comp"; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-dragon-1"
-COMPPID="$comp" python3 "$ROOT/scripts/dock-motion-probe.py"
-kill -0 "$comp"
-INNER
-env -i PATH=/usr/bin:/bin HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="kwin_scripting.debug=true" ROOT="$root" TMPROOT="$tmp" LOGS="$logs" BD_LAYOUT_SMOKE=private SESSION="$root/../bd-session/target/debug/bd-session" COMP="$comp" DESKTOP="$target/debug/bd-desktop" INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" timeout -k 2s 65s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"
+#!/usr/bin/env python3
+"""Dock icons grow under the pointer, in place, and their click targets stay."""
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bd-testkit"))
+from bd_testkit import run, wait
+
+
+COLORS = {"red": (255, 0, 0), "green": (0, 128, 0), "blue": (0, 0, 255), "yellow": (255, 255, 0)}
+
+
+def test(kit):
+    icons = kit.data / "icons/hicolor"
+    kit.write(icons / "index.theme", "[Icon Theme]\nName=hicolor\nDirectories=32x32/apps\n[32x32/apps]\nSize=32\nType=Fixed\n")
+    for color in COLORS:
+        kit.app_entry(f"Fixture {color}", f'foot -T "Fixture {color}" /usr/bin/sleep 40', ident=f"org.fixture.{color}", Icon=f"fixture-{color}")
+        kit.write(icons / f"32x32/apps/fixture-{color}.svg",
+                  f'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="{color}"/></svg>')
+    kit.settings(theme="dragon", icon_theme="hicolor")
+    kit.settings("panel.json", version=1, edge="bottom", presentation="split", reserve=False,
+                 applets=["applications", "pins", "tasks"], pins=[f"org.fixture.{color}.desktop" for color in COLORS])
+    desktop = kit.desktop(shell=[kit.programs["bd-desktop"], "--panel", "--split", "--live-tasks"])
+    desktop.wait(lambda s: s["mapped_layers"] >= 2, "both bars")
+
+    def icons_now(name):
+        """Each icon's box. Only the dock is searched."""
+        image, found = desktop.image(name), {}
+        for color, rgb in COLORS.items():
+            points = [(x, y) for y in range(image.height - 60, image.height) for x in range(image.width) if image.getpixel((x, y)) == rgb]
+            assert points, (name, color)
+            xs, ys = zip(*points)
+            found[color] = min(xs), min(ys), max(xs) + 1, max(ys) + 1
+        return found
+
+    center = lambda box: ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+    grown = lambda now, color: (now[color][2] - now[color][0]) - (rest[color][2] - rest[color][0])
+    away = (640, 400)
+    desktop.move(*away)
+    rest = icons_now("rest")
+    desktop.move(*center(rest["green"]))
+    hover = icons_now("hover")
+    assert grown(hover, "green") >= 4 and grown(hover, "red") > 0 and grown(hover, "blue") > 0 and grown(hover, "yellow") == 0, hover
+    for color in COLORS:
+        assert all(abs(a - b) <= 1 for a, b in zip(center(rest[color]), center(hover[color]))), (color, rest, hover)
+    desktop.move(*center(rest["blue"]))
+    slide = icons_now("slide")
+    assert grown(slide, "blue") >= 4 and grown(slide, "green") > 0 and grown(slide, "yellow") > 0 and grown(slide, "red") == 0, slide
+    desktop.move(*away)
+    assert icons_now("leave") == rest
+    desktop.click(*center(rest["blue"]))
+    desktop.windows(1)
+
+
+run(test, {"bd-desktop": ["bd-desktop"]})

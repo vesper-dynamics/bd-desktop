@@ -1,9 +1,7 @@
 //! Standard freedesktop notification methods and signals. Bus I/O and expiry
 //! happen off the GPUI thread. Never replace an existing notification daemon.
-use super::{
-    model::{Incoming, Reason, Snapshot, State},
-    private_bus::PrivateBus,
-};
+use super::model::{Incoming, Reason, Snapshot, State};
+use bd_session::private_bus::PrivateBus;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, mpsc},
@@ -112,8 +110,8 @@ pub(crate) struct Handle {
     status: Arc<Mutex<String>>,
 }
 impl Handle {
-    pub(crate) fn start() -> Result<Self, &'static str> {
-        Self::on_bus(PrivateBus::environment()?)
+    pub(crate) fn start() -> Result<Self, String> {
+        Self::on_bus(super::private_bus()?).map_err(str::to_owned)
     }
     fn on_bus(bus: PrivateBus) -> Result<Self, &'static str> {
         let state = Arc::new(Mutex::new(State::default()));

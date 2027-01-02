@@ -5,7 +5,10 @@ bd-gui supplies visual components and window/layer requests; bd-desktop owns the
 - `catalog`: bounded read-only Desktop Entry discovery, stable IDs and literal argument plans.
 - `state`: structured weighted field search over bounded Desktop Entry metadata, selected application preview, single-use explicit Launch.
 - `views`: ordinary synthetic preview, installed app browser, Wayland panel and passive wallpaper. Only the host effect handler calls process spawn.
-- Future independent service adapters: task/window list, notifications, system tray, power/network/audio, settings and session management; add protocols and evidence incrementally.
+- `file_associations` and `default_terminal`: which app opens a file type, a link or a terminal command.
+- `services`: the state the shell shows. `status` follows network, sound, power and drives through bd-system on one worker; `session` sends requests to the compositor and to bd-system. Neither talks to a service itself.
+
+`catalog`, `state`, `file_associations` and `default_terminal` build without the `shell` feature, and so without a display or service library. Any app may use them that way.
 
 The first launcher reads common Desktop Entry fields. No implicit shell, file URL, network request, launch on search, session installation or root access. Layout and launch data are intentionally separate. The active shell session and compositor remain under the user's control.
 
@@ -25,6 +28,10 @@ A stable profile is separate from activity history. Cooperating services provide
 - Start menu (`state` + `views/launcher`): pure category classification (`Pinned`, `System`, `Development`, `Graphics`, `Media`, `Network`, `Office`, `Utilities`), field-aware `bd-search` ranking, and Home/End/PageUp/PageDown/arrow keyboard navigation without implicit execution.
 - Growing Settings: `settings_panel` is the whole contract. Quick settings starts `bd-settings --panel` with its own rectangle; that process draws the growing surface, so a Settings crash cannot reach the shell. Short messages over stdin/stdout hand quick settings over and back, and closing stdin ends the panel. If the panel cannot start, Settings opens as a window.
 - Notifications & quick settings: session-only unread tracking, per-app grouping, group/all dismissal, Do Not Disturb toast suppression, and cohesive quick settings exposing only actions backed by real opt-in services.
+
+## Requests to the system
+
+bd-system decides whether an action worked; the shell decides when to ask and how to say it. A request is first made with `Authorization::Silent`. If the service wants a password, the popover closes, so that the prompt is not covered, and the same request is made again with `Authorization::Interactive`. Restart and shut down ask for confirmation first. Nothing is retried by itself. A service that is missing, refuses, or accepts without a visible result each has its own sentence.
 
 ## Passive appearance and feedback
 

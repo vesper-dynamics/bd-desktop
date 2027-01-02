@@ -145,6 +145,7 @@ impl Store {
         guard
             .try_lock()
             .map_err(|e| io::Error::other(e.to_string()))?;
+        let guard = Locked(guard);
         if self.read()? != *review {
             return Err(io::Error::other("Layout changed; reopen editor to review"));
         }
@@ -180,6 +181,14 @@ impl Store {
         }
     }
 }
+/// Unlocks when dropped. Closing the file is not enough: a helper that is being
+/// started at that moment holds a copy of it, and with it the lock.
+struct Locked(fs::File);
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 struct Cleanup(PathBuf);
 impl Drop for Cleanup {
     fn drop(&mut self) {
@@ -205,6 +214,17 @@ mod tests {
         assert_eq!(store.load(defaults.clone()).layout, next);
         assert!(store.save(&loaded.review, &defaults).is_err());
         assert!(store.save(&saved, &defaults).is_ok());
+    }
+    #[test]
+    fn a_copy_of_the_lock_in_a_starting_helper_does_not_hold_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lock");
+        let file = fs::File::create(&path).unwrap();
+        file.try_lock().unwrap();
+        // What a child process has between its start and its program.
+        let _inherited = file.try_clone().unwrap();
+        drop(Locked(file));
+        assert!(fs::File::open(&path).unwrap().try_lock().is_ok());
     }
     #[test]
     fn legacy_quit_applet_is_hidden_without_rewriting_user_settings() {

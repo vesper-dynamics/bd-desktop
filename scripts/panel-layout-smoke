@@ -1,69 +1,122 @@
-#!/usr/bin/env bash
-# Actual isolated workspace overview with independent synthetic virtual-seat input.
-set -euo pipefail
-ulimit -c 0
-cd "$(dirname "$0")/.."
-root="$PWD"
-if [[ "${1:-}" != --isolated ]]; then
-    target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
-    CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture
-    (cd ../bd-settings && CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-settings)
-    "$root/../bd-testkit/scripts/build-runtime"
-    comp="$root/../bd-compositor/target/debug/bd-compositor"
-    test -x "$comp"
-    mkdir -p "$root/target"
-    logs=$(mktemp -d "$root/target/panel-layout-smoke.XXXXXX")
-    echo "Private panel layout smoke: $logs"
-    exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
-        set -e
-        mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
-        mkdir -m1777 /tmp/.X11-unix
-        exec "$1/scripts/panel-layout-smoke" --isolated "$2" "$3" "$4"
-    ' bash "$root" "$logs" "$target" "$comp"
-fi
-test "$$" = 1 && test "$(id -u)" = 0 && test "$(stat -f -c %T /tmp)" = tmpfs
-test ! -e /tmp/.X0-lock
-logs=$2 target=$3 comp=$4
-tmp=$(mktemp -d /tmp/bd-panel-layout-smoke.XXXXXX)
-mkdir -p "$tmp"/{home,run,config,cache,data/applications}
-cat >"$tmp/data/applications/org.fixture.Pinned.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=Pinned synthetic
-Icon=fixture-app
-Exec=foot -T "Pinned synthetic" /usr/bin/sleep 40
-ENTRY
-cat >"$tmp/data/applications/org.fixture.Other.desktop" <<ENTRY
-[Desktop Entry]
-Type=Application
-Name=Other fixture
-Exec=$tmp/bin/other
-ENTRY
-mkdir "$tmp/bin"
-printf '#!/bin/sh\nexec foot -T "Other fixture" /usr/bin/sleep 40\n' >"$tmp/bin/other"
-chmod 755 "$tmp/bin/other"
-chmod 700 "$tmp/run"
-for theme in hicolor fixture-blue; do
-    mkdir -p "$tmp/data/icons/$theme/32x32/apps"
-    printf '[Icon Theme]\nName=%s\nDirectories=32x32/apps\n[32x32/apps]\nSize=32\nType=Fixed\n' "$theme" >"$tmp/data/icons/$theme/index.theme"
-    color='#ff1414'; [[ "$theme" != fixture-blue ]] || color='#14f0ff'
-    printf '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="%s"/></svg>\n' "$color" >"$tmp/data/icons/$theme/32x32/apps/fixture-app.svg"
-done
-trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
-cat >"$tmp/inner.sh" <<'INNER'
-#!/bin/bash
-set -euo pipefail
-ulimit -c 0
-host= comp=
-cleanup() { for p in "$comp" "$host"; do [[ -z "$p" ]] || kill -TERM "$p" 2>/dev/null || true; done; }
-trap cleanup EXIT
-kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1440 --height 900 >"$TMPROOT/host.log" 2>&1 & host=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-host" ]] && break; kill -0 "$host"; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-host"
-WAYLAND_DISPLAY=bd-host "$SESSION" "$COMP" --nested --screencopy on --shell-program "$DESKTOP" --shell-arg --panel --shell-arg --panel-default-edge --shell-arg top --shell-arg --panel-default-reserve --shell-arg --live-tasks >"$TMPROOT/comp.log" 2>&1 & comp=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-dragon-1" ]] && break; kill -0 "$comp"; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-dragon-1"
-COMPPID="$comp" python3 "$ROOT/scripts/panel-layout-probe.py"
-kill -0 "$comp"
-INNER
-env -i PATH=/usr/bin:/bin HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="kwin_scripting.debug=true" ROOT="$root" TMPROOT="$tmp" LOGS="$logs" BD_LAYOUT_SMOKE=private SESSION="$root/../bd-session/target/debug/bd-session" COMP="$comp" DESKTOP="$target/debug/bd-desktop" SETTINGS="$target/debug/bd-settings" INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" timeout -k 2s 65s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"
+#!/usr/bin/env python3
+"""Settings edits the taskbar as a draft; the live panel follows once it is saved."""
+from pathlib import Path
+import json
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bd-testkit"))
+from bd_testkit import run, wait
+
+
+def test(kit):
+    from PIL import ImageChops
+    other = kit.write(kit.bin / "other", '#!/bin/sh\nexec foot -T "Other fixture" /usr/bin/sleep 40\n', 0o755)
+    kit.app_entry("Pinned synthetic", 'foot -T "Pinned synthetic" /usr/bin/sleep 40', ident="org.fixture.Pinned", Icon="fixture-app")
+    kit.app_entry("Other fixture", other, ident="org.fixture.Other")
+    for theme, color in (("hicolor", "#ff1414"), ("fixture-blue", "#14f0ff")):
+        icons = kit.data / "icons" / theme
+        kit.write(icons / "index.theme", f"[Icon Theme]\nName={theme}\nDirectories=32x32/apps\n[32x32/apps]\nSize=32\nType=Fixed\n")
+        kit.write(icons / "32x32/apps/fixture-app.svg",
+                  f'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="{color}"/></svg>')
+    layout = kit.config / "baby-dragon/panel.json"
+    desktop = kit.desktop(shell=[kit.programs["bd-desktop"], "--panel", "--panel-default-edge", "top",
+                                 "--panel-default-reserve", "--live-tasks"])
+    state = desktop.wait(lambda s: s["mapped_panels"] == 1, "the panel")
+    area = state["work_area"]
+    assert area["y"] == 44 and state["work_height"] == desktop.height - 44 and not layout.exists()
+    shown = lambda count, label: desktop.wait(lambda s: s["mapped_layers"] == 1 + count, label)
+
+    # The launcher opens centred, just below a top panel.
+    desktop.click(39, 22)
+    shown(1, "the launcher")
+    image = desktop.image("launcher")
+    left, top = (desktop.width - 540) // 2, area["y"] + 4
+    outside = image.getpixel((left - 4, top + 230))
+    assert image.getpixel((left + 4, top + 230)) != outside != image.getpixel((left + 535, top + 230))
+    assert image.getpixel((left + 544, top + 230)) == outside, "the launcher is wider than its palette"
+    assert not desktop.state()["windows"]
+    desktop.click(left + 507, top + 32)
+    shown(0, "the launcher to close")
+    desktop.click(desktop.width - 40, 22)
+    shown(1, "the calendar")
+    desktop.image("top-calendar")
+    desktop.click(desktop.width - 40, 22)
+    shown(0, "the calendar to close")
+
+    desktop.app("bd-settings", "--page", "taskbar")
+    settings, = desktop.windows(1)
+    time.sleep(1)
+    desktop.image("taskbar")
+
+    def click(x, y):
+        settings.click(x, y - 44)
+
+    click(576, 266)  # Split, only to see its own page
+    desktop.image("taskbar-split")
+    click(1053, 737)  # Revert
+    click(432, 266)  # Dock
+    click(390, 304)  # Do not reserve the whole edge
+    click(433, 342)  # Three workspaces
+    click(858, 551)  # Pins before Apps
+    click(376, 435)  # Pinned apps
+    desktop.image("pins")
+    assert not layout.exists(), "a draft must not be written"
+    # Each pinned row leaves the list of the others, and the next takes its place.
+    click(1179, 557)
+    click(1179, 557)
+    desktop.image("pins-added")
+    click(544, 551)  # Pinned synthetic before Other fixture
+    desktop.image("pins-reordered")
+    click(1164, 737)  # Save
+    wait(layout.exists, "the saved layout")
+    saved = json.loads(layout.read_text())
+    assert (saved["edge"], saved["presentation"], saved["reserve"], saved["workspaces"]) == ("bottom", "dock", False, 3), saved
+    assert saved["applets"][0] == "pins" and saved["pins"] == ["org.fixture.Pinned.desktop", "org.fixture.Other.desktop"], saved
+    desktop.wait(lambda s: s["mapped_panels"] == 1 and s["panel_rects"][0]["y"] > 0 and s["work_height"] == desktop.height,
+                 "the dock at the bottom")
+    desktop.control("close", id=settings.id)
+    desktop.windows(0)
+    time.sleep(0.5)
+    plain, dock = desktop.image("dock"), desktop.state()["panel_rects"][0]
+    y = dock["y"] + dock["height"] // 2
+
+    # The dock's controls open above it and close from the same button.
+    clock = dock["x"] + dock["width"] - 62
+    above = (0, 0, desktop.width, dock["y"])
+    for name, x in (("launcher", dock["x"] + 175), ("calendar", clock)):
+        desktop.click(x, y)
+        shown(1, f"the {name} above the dock")
+        box = ImageChops.difference(plain.crop(above), desktop.image(f"dock-{name}").crop(above)).getbbox()
+        assert box[1] > 0 and dock["y"] - 24 <= box[3] < dock["y"], (name, box, dock)
+        if name == "launcher":
+            assert abs(box[0] + box[2] - desktop.width) <= 4, ("not centred", box)
+        else:
+            assert box[0] < clock < box[2], ("not beside its clock", box)
+        desktop.click(x, y)
+        shown(0, f"the {name} to close")
+
+    # Another icon theme reaches the pin without a restart.
+    def count(image, color):
+        pin = image.crop((dock["x"], dock["y"], dock["x"] + 70, dock["y"] + dock["height"]))
+        return sum(n for n, pixel in pin.getcolors(70 * 200) if all(abs(a - b) < 8 for a, b in zip(pixel, color)))
+
+    assert count(plain, (255, 20, 20)) > 60
+    kit.settings(icon_theme="fixture-blue")
+    wait(lambda: count(desktop.image("pin-blue"), (20, 240, 255)) > 60, "the pin's new icon")
+
+    # A double click opens a pin once. An app that cannot start says why.
+    pin = desktop._at(dock["x"] + 32, y)
+    desktop._input(pin, "wait:60", *["down:272", "wait:35", "up:272", "wait:60"] * 2)
+    desktop.windows(1)
+    time.sleep(1)
+    assert len(desktop.state()["windows"]) == 1
+    shown(0, "nothing else")
+    other.unlink()
+    desktop.click(dock["x"] + 100, y)
+    shown(1, "the reason it did not start")
+    desktop.image("failed-launch")
+    assert len(desktop.state()["windows"]) == 1 and json.loads(layout.read_text()) == saved
+
+
+run(test, {"bd-desktop": ["bd-desktop"], "bd-settings": ["bd-settings"]})

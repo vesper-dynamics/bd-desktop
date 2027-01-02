@@ -4,15 +4,17 @@ use super::popover::{self, Origin};
 use crate::{
     notifications::{Action as NoticeAction, Handle as NoticeHandle},
     services::{
-        session::{SessionAction, power_request},
-        status::{Audio, AudioAction, Handle},
+        session::{SessionAction, SystemRequest, explain},
+        status::{Audio, AudioAction, Handle, Removable, Snapshot},
     },
+    shell_control::Action,
 };
 use bd_gui::ui::{Context, WeakEntity, Window, WindowHandle, div, prelude::*, px};
 use bd_gui::{
     ActionAvailability, ButtonVariant, Icon, Role, action_button, col, color, icon_view,
     keyboard_group, presence, progress_bar, row, section_label, slider, tile, tile_title,
 };
+use bd_system::{Authorization, Error};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StatusTrigger {
@@ -32,18 +34,33 @@ pub(super) struct StatusView {
     focus: Option<bd_gui::ui::FocusHandle>,
     control: Option<crate::shell_control::ShellControl>,
     pending_power: Option<SessionAction>,
-    power_busy: bool,
+    /// One request to the system at a time.
+    system_busy: bool,
     power_notice: String,
 }
 /// Quick settings with everything it shows in this session.
 pub(super) fn popover_size(
     notifications: bool,
     control: Option<&crate::shell_control::ShellControl>,
+    now: &Snapshot,
 ) -> (f32, f32) {
-    let native = control.is_some_and(|c| c.snapshot().native_session);
-    let height = if notifications { 280. } else { 240. } + if native { 130. } else { 0. };
+    let state = control.map(|c| c.snapshot()).unwrap_or_default();
+    let session = match (state.native_session, state.logout_pending) {
+        _ if !state.can_log_out() => 0.,
+        // Room to confirm turning off the computer.
+        (true, _) => 130.,
+        (false, true) => 106.,
+        (false, false) => 78.,
+    };
+    let drives = now.drives.len().min(DRIVES) as f32;
+    let height = if notifications { 280. } else { 240. }
+        + session
+        + if drives > 0. { 46. + 36. * drives } else { 0. }
+        + if now.notice.is_empty() { 0. } else { 26. };
     (420., height)
 }
+/// Drives shown at once; quick settings stays quick.
+const DRIVES: usize = 3;
 impl StatusView {
     pub(super) fn fixture() -> Self {
         Self {
@@ -55,7 +72,7 @@ impl StatusView {
             focus: None,
             control: None,
             pending_power: None,
-            power_busy: false,
+            system_busy: false,
             power_notice: String::new(),
         }
     }
@@ -86,52 +103,146 @@ impl StatusView {
         }
     }
     fn session_action(&mut self, action: SessionAction, cx: &mut Context<Self>) {
-        let Some(control) = self.control.as_ref().filter(|c| {
-            let s = c.snapshot();
-            s.ok && s.native_session
-        }) else {
+        let Some(control) = &self.control else {
             return;
         };
+        let state = control.snapshot();
         self.pending_power = None;
-        if action == SessionAction::Logout {
-            self.power_notice = if control.send(crate::shell_control::Action::Logout) {
-                "Close or save your open apps to finish logging out.".into()
-            } else {
-                "Session control unavailable.".into()
-            };
-            cx.notify();
+        let Some(machine) = action.machine() else {
+            if state.can_log_out() {
+                self.ask(control.request(Action::Logout), "log out", cx);
+            }
+            return;
+        };
+        // Never the computer around a preview.
+        if !(state.ok && state.native_session) {
             return;
         }
-        self.power_busy = true;
+        self.ask_system(SystemRequest::Power(machine), cx);
+    }
+    /// Ask once. Only if the system wants the user to authenticate, leave first,
+    /// because nothing else can be typed into while this holds the keyboard.
+    fn ask_system(&mut self, request: SystemRequest, cx: &mut Context<Self>) {
+        if self.system_busy {
+            return;
+        }
+        self.system_busy = true;
+        let service = self.service.clone();
+        service.say(String::new());
         cx.spawn(async move |weak, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { power_request(action) })
+            let mut result = service
+                .request(request.clone(), Authorization::Silent)
                 .await;
+            if result == Err(Error::AuthenticationRequired) {
+                let panel = weak.update(cx, |v, _| v.panel.clone()).ok().flatten();
+                if let Some(panel) = panel {
+                    let _ = panel.update(cx, |panel, cx| panel.close_quick_settings(cx));
+                }
+                result = service
+                    .request(request.clone(), Authorization::Interactive)
+                    .await;
+            }
+            service.say(match result {
+                Ok(()) => request.done(),
+                Err(error) => explain(&error),
+            });
             let _ = weak.update(cx, |v, cx| {
-                v.power_busy = false;
-                v.power_notice = match result {
-                    Ok(()) => "Power request accepted.".into(),
-                    Err(e) => e.into(),
-                };
+                v.system_busy = false;
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
     }
+    /// Show if the compositor refuses. What it accepted shows by itself.
+    fn ask(
+        &mut self,
+        request: impl Future<Output = Result<(), String>> + 'static,
+        what: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.power_notice.clear();
+        cx.spawn(async move |weak, cx| {
+            if let Err(reason) = request.await {
+                let _ = weak.update(cx, |v, cx| {
+                    v.power_notice = format!("Could not {what}: {reason}.");
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+impl StatusView {
+    fn drive_row(
+        &self,
+        index: usize,
+        drive: &Removable,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let (action, label) = if drive.is_mounted {
+            ("Eject", format!("Eject {}", drive.name))
+        } else {
+            ("Mount", format!("Mount {}", drive.name))
+        };
+        let availability = if drive.is_locked {
+            ActionAvailability::Disabled
+        } else if self.system_busy {
+            ActionAvailability::Busy
+        } else {
+            ActionAvailability::Ready
+        };
+        let request = SystemRequest::Drive(Box::new(drive.clone()));
+        row()
+            .id(("drive", index))
+            .h(px(32.))
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_size(px(13.))
+                    .child(if drive.is_locked {
+                        format!("{} · encrypted", drive.name)
+                    } else {
+                        drive.name.clone()
+                    }),
+            )
+            .child(
+                action_button(
+                    "switch-drive",
+                    action,
+                    ButtonVariant::Secondary,
+                    availability,
+                    cx.listener(move |v, _, _, cx| v.ask_system(request.clone(), cx)),
+                )
+                .aria_label(label),
+            )
+    }
 }
 
 impl bd_gui::ui::Render for StatusView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = self.service.snapshot();
-        let network_text = s.network.unwrap_or("Unavailable");
-        let power_text = match (s.on_battery, s.battery) {
-            (Some(true), Some(p)) => format!("Battery · {p}%"),
-            (Some(false), Some(p)) => format!("AC power · {p}%"),
-            (Some(false), None) => "AC power".into(),
-            (Some(true), None) => "Battery".into(),
-            _ => "Unavailable".into(),
+        let network_text = match s.network.now() {
+            Some(network) if !network.is_wifi_enabled && network.is_problem => "Wi-Fi off",
+            Some(network) => network.label,
+            None => s.network.absence(),
+        };
+        let battery = s.supply.now().and_then(|supply| supply.battery);
+        let power_text = match s.supply.now() {
+            Some(supply) => {
+                let source = if supply.is_on_battery {
+                    "Battery"
+                } else {
+                    "AC power"
+                };
+                battery.map_or(source.into(), |charge| format!("{source} · {charge}%"))
+            }
+            None => s.supply.absence().into(),
         };
 
         let mut root = keyboard_group(col())
@@ -161,15 +272,7 @@ impl bd_gui::ui::Render for StatusView {
                     tile()
                         .flex_1()
                         .child(tile_title(Icon::Network, "Network"))
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .child(if s.wifi_enabled == Some(false) {
-                                    "Wi-Fi off"
-                                } else {
-                                    network_text
-                                }),
-                        )
+                        .child(div().text_size(px(12.)).child(network_text))
                         .id("network-open-settings")
                         .when(self.panel.is_some(), |d| {
                             d.role(bd_gui::ui::A11yRole::Button)
@@ -186,7 +289,7 @@ impl bd_gui::ui::Render for StatusView {
                         .flex_1()
                         .child(tile_title(Icon::Battery, "Power"))
                         .child(div().text_size(px(12.)).child(power_text))
-                        .when_some(s.battery, |d, pct| {
+                        .when_some(battery, |d, pct| {
                             d.child(progress_bar(f32::from(pct) / 100., Role::Accent))
                         }),
                 ),
@@ -250,7 +353,7 @@ impl bd_gui::ui::Render for StatusView {
                         })
                         .child(
                             slider(
-                                ("volume", audio.sink.map_or(0, |s| s.serial)),
+                                ("volume", popover::identity(audio.sink)),
                                 "Volume",
                                 audio.volume.min(100) as u8,
                                 0..=100,
@@ -304,10 +407,14 @@ impl bd_gui::ui::Render for StatusView {
         }
 
         root = root.child(sound_card);
-        if let Some(control) = self.control.as_ref().filter(|c| {
-            let s = c.snapshot();
-            s.ok && s.native_session
-        }) {
+        if !s.drives.is_empty() {
+            let mut drives = tile().child(tile_title(Icon::Files, "Drives"));
+            for (index, drive) in s.drives.iter().take(DRIVES).enumerate() {
+                drives = drives.child(self.drive_row(index, drive, cx));
+            }
+            root = root.child(drives);
+        }
+        if let Some(control) = self.control.as_ref().filter(|c| c.snapshot().can_log_out()) {
             let state = control.snapshot();
             let mut power = tile().child(tile_title(Icon::Power, "Session"));
             if state.logout_pending {
@@ -319,11 +426,11 @@ impl bd_gui::ui::Render for StatusView {
                         ButtonVariant::Secondary,
                         ActionAvailability::Ready,
                         cx.listener(|v, _, _, cx| {
-                            if let Some(c) = &v.control {
-                                c.send(crate::shell_control::Action::CancelLogout);
+                            if let Some(request) =
+                                v.control.as_ref().map(|c| c.request(Action::CancelLogout))
+                            {
+                                v.ask(request, "stay logged in", cx);
                             }
-                            v.power_notice = "Logout cancelled.".into();
-                            cx.notify();
                         }),
                     ));
             } else if let Some(pending) = self.pending_power {
@@ -370,12 +477,11 @@ impl bd_gui::ui::Render for StatusView {
                             ActionAvailability::Ready
                         },
                         cx.listener(|v, _, _, cx| {
-                            if let Some(c) = &v.control
-                                && !c.send(crate::shell_control::Action::Lock)
+                            if let Some(request) =
+                                v.control.as_ref().map(|c| c.request(Action::Lock))
                             {
-                                v.power_notice = "Lock request unavailable.".into();
+                                v.ask(request, "lock the screen", cx);
                             }
-                            cx.notify();
                         }),
                     ));
                 }
@@ -384,17 +490,20 @@ impl bd_gui::ui::Render for StatusView {
                     ("restart", SessionAction::Restart),
                     ("shutdown", SessionAction::Shutdown),
                 ] {
+                    if action.machine().is_some() && !state.native_session {
+                        continue;
+                    }
                     actions = actions.child(action_button(
                         id,
                         action.label(),
                         ButtonVariant::Secondary,
-                        if self.power_busy {
+                        if self.system_busy {
                             ActionAvailability::Busy
                         } else {
                             ActionAvailability::Ready
                         },
                         cx.listener(move |v, _, _, cx| {
-                            if !action.requires_confirmation() {
+                            if action.machine().is_none() {
                                 v.session_action(action, cx);
                             } else {
                                 v.pending_power = Some(action);
@@ -436,7 +545,15 @@ impl bd_gui::ui::Render for StatusView {
                     .on_click(cx.listener(|v, _, w, cx| v.grow("Appearance", w, cx))),
             );
         }
-        let content = root.when(!s.notice.is_empty(), |d| d.child(s.notice));
+        let content = root.when(!s.notice.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(color(Role::Muted))
+                    .truncate()
+                    .child(s.notice),
+            )
+        });
         let slide = self.origin.map(|origin| {
             if self.settled {
                 0.
@@ -480,7 +597,19 @@ impl StatusSurface {
     }
     pub(super) fn refresh(&mut self, cx: &mut Context<super::panel::Panel>) {
         if let Some(h) = self.handle.take()
-            && h.update(cx, |_, _, cx| cx.notify()).is_ok()
+            && h.update(cx, |view, window, cx| {
+                // A drive or a message can come while this is open.
+                let (width, height) = popover_size(
+                    view.notifications.is_some(),
+                    view.control.as_ref(),
+                    &view.service.snapshot(),
+                );
+                if f32::from(window.viewport_size().height) != height {
+                    window.resize(bd_gui::ui::size(px(width), px(height)));
+                }
+                cx.notify();
+            })
+            .is_ok()
         {
             self.handle = Some(h);
         } else if !self.opening {
@@ -561,7 +690,11 @@ impl StatusSurface {
         settled: bool,
         cx: &mut Context<super::panel::Panel>,
     ) {
-        let (width, height) = popover_size(notifications.is_some(), control.as_ref());
+        let (width, height) = popover_size(
+            notifications.is_some(),
+            control.as_ref(),
+            &service.snapshot(),
+        );
         let options = origin.options_with_keyboard(
             "org.babydragon.status",
             width,
@@ -593,7 +726,7 @@ impl StatusSurface {
                     focus: Some(focus),
                     control,
                     pending_power: None,
-                    power_busy: false,
+                    system_busy: false,
                     power_notice: String::new(),
                 }
             })

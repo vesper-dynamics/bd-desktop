@@ -1,7 +1,7 @@
 //! Parse Desktop Entry Exec arguments without adding a shell or interpreting operators.
 use std::{
     path::Path,
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, Command},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -44,13 +44,18 @@ impl LaunchSpec {
     }
 
     /// As [`Self::launch_tracked`], keeping both ends of a conversation.
+    #[cfg(feature = "shell")]
     pub(crate) fn launch_connected(
         &self,
-    ) -> std::io::Result<((u32, Arc<AtomicBool>), ChildStdin, ChildStdout)> {
+    ) -> std::io::Result<(
+        (u32, Arc<AtomicBool>),
+        std::process::ChildStdin,
+        std::process::ChildStdout,
+    )> {
         let mut child = self
             .command()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
             .spawn()?;
         let (input, output) = (child.stdin.take(), child.stdout.take());
         Ok((

@@ -367,7 +367,7 @@ impl Panel {
                     );
                 }
             }
-            if let Some(pct) = snapshot.battery {
+            if let Some(pct) = snapshot.supply.now().and_then(|s| s.battery) {
                 system = system.child(
                     row()
                         .gap_1()

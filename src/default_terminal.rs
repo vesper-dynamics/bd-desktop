@@ -172,7 +172,10 @@ pub fn run(command: Vec<OsString>) -> io::Error {
             .unwrap_or_else(|| "-e".into());
         args.extend((!flag.is_empty()).then_some(flag));
     }
-    Command::new(program).args(args).args(command).exec()
+    let mut terminal = Command::new(program);
+    terminal.args(args).args(command);
+    bd_session::environment::remove_secrets(&mut terminal);
+    terminal.exec()
 }
 
 #[cfg(test)]

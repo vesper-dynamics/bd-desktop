@@ -193,6 +193,13 @@ fn closing(dismiss: bool) -> bd_gui::ui::Div {
     })
 }
 
+/// A stable element number for a device or service object, so that a replaced
+/// one starts with fresh interaction state.
+pub(super) fn identity(of: impl std::hash::Hash) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(of)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

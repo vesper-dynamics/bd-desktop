@@ -15,6 +15,7 @@ pub(crate) struct TestBus {
 impl TestBus {
     pub(crate) fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let dir = root.path().join("bd-session.fixture");
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();

@@ -1,55 +1,78 @@
-#!/usr/bin/env bash
-# Actual isolated shared launcher with independent synthetic virtual-seat input.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-root="$PWD"
-if [[ "${1:-}" != --isolated ]]; then
-    target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
-    CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture
-    "$root/../bd-testkit/scripts/build-runtime"
-    comp="$root/../bd-compositor/target/debug/bd-compositor"
-    test -x "$comp"
-    mkdir -p "$root/target"
-    logs=$(mktemp -d "$root/target/launcher-smoke.XXXXXX")
-    echo "Private launcher smoke: $logs"
-    exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
-        set -e
-        mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
-        mkdir -m1777 /tmp/.X11-unix
-        exec "$1/scripts/launcher-smoke" --isolated "$2" "$3" "$4"
-    ' bash "$root" "$logs" "$target" "$comp"
-fi
-test "$$" = 1 && test "$(id -u)" = 0 && test "$(stat -f -c %T /tmp)" = tmpfs
-test ! -e /tmp/.X0-lock
-logs=$2 target=$3 comp=$4
-tmp=$(mktemp -d /tmp/bd-daily-driver-smoke.launcher.XXXXXX)
-mkdir -p "$tmp"/{home,run,config,cache,data/applications}
-chmod 700 "$tmp/run"
-for name in Files Terminal Browser Viewer Convert Notes Player; do
-    printf '[Desktop Entry]\nType=Application\nName=%s\nExec=/usr/bin/true\n' "$name" > "$tmp/data/applications/$name.desktop"
-done
-cat >"$tmp/data/applications/aaa-long.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=A Similarly Named Image Tool For Photographs
-GenericName=Photo editor
-Comment=Told apart only by its full name
-Exec=/usr/bin/true
-ENTRY
-trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
-cat >"$tmp/inner.sh" <<'INNER'
-#!/bin/bash
-set -euo pipefail
-host= comp=
-cleanup() { for p in "$comp" "$host"; do [[ -z "$p" ]] || kill -TERM "$p" 2>/dev/null || true; done; }
-trap cleanup EXIT
-kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1440 --height 900 >"$TMPROOT/host.log" 2>&1 & host=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-host" ]] && break; kill -0 "$host"; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-host"
-WAYLAND_DISPLAY=bd-host "$SESSION" "$COMP" --nested --screencopy on --shell-program "$DESKTOP" --shell-arg --panel --shell-arg --reserve --shell-arg --live-tasks --shell-arg --split --launcher-program "$DESKTOP" --launcher-arg --launcher >"$TMPROOT/comp.log" 2>&1 & comp=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-dragon-1" ]] && break; kill -0 "$comp"; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-dragon-1"
-COMPPID="$comp" python3 "$ROOT/scripts/launcher-probe.py"
-kill -0 "$comp"
-INNER
-env -i PATH=/usr/bin:/bin HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen ROOT="$root" TMPROOT="$tmp" LOGS="$logs" BD_DAILY_SMOKE=private SESSION="$root/../bd-session/target/debug/bd-session" COMP="$comp" DESKTOP="$target/debug/bd-desktop" INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" timeout -k 2s 45s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"
+#!/usr/bin/env python3
+"""Super+Space and the dock open one and the same launcher."""
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bd-testkit"))
+from bd_testkit import run, wait
+
+
+PALETTE = (300, 80, 980, 740)
+
+
+def test(kit):
+    from PIL import ImageChops
+    for name in ("Files", "Terminal", "Browser", "Viewer", "Convert", "Notes", "Player"):
+        kit.app_entry(name)
+    kit.app_entry("A Similarly Named Image Tool For Photographs", ident="aaa-long", GenericName="Photo editor",
+                  Comment="Told apart only by its full name")
+    shell = kit.programs["bd-desktop"]
+    desktop = kit.desktop(shell=[shell, "--panel", "--reserve", "--live-tasks", "--split"],
+                          options=["--launcher-program", shell, "--launcher-arg", "--launcher"])
+    typed = kit.write(kit.files / "typed", "")
+    desktop.app("foot", "-c", "/dev/null", "-T", "Launcher focus fixture", "sh", "-c", f"cat >{typed}")
+    desktop.windows(1)
+    state = desktop.wait(lambda s: s["mapped_layers"] == 2, "both bars")
+    desktop.control("activate", id=state["windows"][0]["id"])
+    dock = max(state["panel_rects"], key=lambda r: r["y"])
+    button = desktop.width / 2 - 32, dock["y"] + dock["height"] / 2
+
+    def opened(s):
+        assert len(s["windows"]) == 1, "the launcher must not be another window"
+        assert s["work_area"] == state["work_area"], "the launcher must not reserve space"
+        return s["mapped_layers"] == 3 and s["exclusive_layer_focused"]
+
+    def closed(s):
+        return s["mapped_layers"] == 2 and not s["exclusive_layer_focused"] and s["windows"][0]["active"]
+
+    desktop.move(1000, 400)
+    desktop.key("super+space")
+    desktop.wait(opened, "the launcher")
+    time.sleep(0.3)
+    palette = lambda name: desktop.image(name).crop(PALETTE)
+    differs = lambda a, b: ImageChops.difference(a, b).getbbox()
+    plain = palette("keyboard")
+    # Resting on a shortened name shows it in full; leaving clears it.
+    desktop.move(424, 500)
+    time.sleep(1)
+    hint = differs(plain, palette("hint"))
+    assert hint and hint[2] - hint[0] > 200, "hovering must show the full name"
+    desktop.move(1000, 300)
+    assert not differs(plain, palette("hint-gone")), "the full name must leave with the pointer"
+    desktop.type("files")
+    assert differs(plain, palette("search")), "typing must search"
+    assert not typed.read_bytes(), "typing must not reach the window below"
+    desktop.key("super+space")
+    desktop.wait(closed, "the same key to close it")
+    desktop.click(*button)
+    desktop.wait(opened, "the dock to open it")
+    desktop.move(1000, 400)
+    changed = ImageChops.difference(plain, palette("dock")).convert("L").point(lambda v: 255 if v else 0).histogram()[255]
+    assert changed < 120, "the dock must open the very same launcher"
+    desktop.key("super+space")
+    desktop.wait(closed, "the key to close what the dock opened")
+    desktop.key("super+space")
+    desktop.wait(opened, "the launcher again")
+    desktop.click(*button)
+    desktop.wait(closed, "the dock to close what the key opened")
+    desktop.key("super+space")
+    desktop.wait(opened, "the launcher once more")
+    desktop.key("escape")
+    desktop.wait(closed, "Escape to close it")
+    desktop.type("files")
+    desktop.key("enter")
+    wait(lambda: typed.read_bytes() == b"files\n", "the window to have the keyboard again")
+
+
+run(test, {"bd-desktop": ["bd-desktop"]})

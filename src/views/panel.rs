@@ -694,9 +694,19 @@ impl Panel {
             return;
         }
         let origin = self.menu_origin(event, window, cx);
-        let size = super::status::popover_size(self.notifications.is_some(), self.control.as_ref());
+        let Some(services) = &self.services else {
+            return;
+        };
+        let size = super::status::popover_size(
+            self.notifications.is_some(),
+            self.control.as_ref(),
+            &services.snapshot(),
+        );
         self.close_other_popovers(Some(PopoverSlot::Status), cx);
         self.grow_settings("Appearance", origin, size, cx);
+    }
+    pub(super) fn close_quick_settings(&mut self, cx: &mut Context<Self>) {
+        self.status_surface.close(cx);
     }
     /// Full Settings is growing out of quick settings, or has.
     pub(super) fn settings_growing(&self) -> bool {
@@ -1364,14 +1374,12 @@ impl Panel {
                 let snapshot = service.snapshot();
                 if self.layout.presentation != Presentation::Split
                     && snapshot.audio.is_none()
-                    && snapshot.network.is_none()
-                    && snapshot.battery.is_none()
+                    && snapshot.network.now().is_none()
+                    && snapshot.supply.now().is_none()
                 {
                     return None;
                 }
-                let network_problem = snapshot
-                    .network
-                    .is_some_and(|n| n != "Internet connected" && n != "Connected");
+                let network_problem = snapshot.network.now().filter(|n| n.is_problem);
                 let muted = snapshot.audio.is_some_and(|a| a.muted);
                 let mut status = row().gap_1().items_center().child(
                     bd_gui::icon_button(
@@ -1384,7 +1392,7 @@ impl Panel {
                             bd_gui::Icon::Network
                         },
                         "Quick settings: sound, network & power",
-                        network_problem,
+                        network_problem.is_some(),
                     )
                     .on_click(cx.listener(move |p, e, w, cx| {
                         let origin = p.menu_origin(e, w, cx);
@@ -1402,29 +1410,33 @@ impl Panel {
                         )
                     })),
                 );
-                if network_problem && snapshot.audio.is_some() {
-                    let network = snapshot.network.unwrap_or("Network unavailable");
+                if let Some(network) = network_problem.filter(|_| snapshot.audio.is_some()) {
                     let service = self.services.clone()?;
                     status = status.child(
-                        bd_gui::icon_button("network-status", bd_gui::Icon::Network, network, true)
-                            .on_click(cx.listener(move |p, e, w, cx| {
-                                let origin = p.menu_origin(e, w, cx);
-                                let notifications = p.notifications.clone();
-                                if p.close_settings_panel() {
-                                    return;
-                                }
-                                p.close_other_popovers(Some(PopoverSlot::Status), cx);
-                                p.status_surface.open(
-                                    &service,
-                                    notifications,
-                                    p.control.clone(),
-                                    origin,
-                                    cx,
-                                )
-                            })),
+                        bd_gui::icon_button(
+                            "network-status",
+                            bd_gui::Icon::Network,
+                            network.label,
+                            true,
+                        )
+                        .on_click(cx.listener(move |p, e, w, cx| {
+                            let origin = p.menu_origin(e, w, cx);
+                            let notifications = p.notifications.clone();
+                            if p.close_settings_panel() {
+                                return;
+                            }
+                            p.close_other_popovers(Some(PopoverSlot::Status), cx);
+                            p.status_surface.open(
+                                &service,
+                                notifications,
+                                p.control.clone(),
+                                origin,
+                                cx,
+                            )
+                        })),
                     );
                 }
-                if let Some(battery) = snapshot.battery {
+                if let Some(battery) = snapshot.supply.now().and_then(|s| s.battery) {
                     status = status.child(format!("{battery}%"));
                 }
                 status.into_any_element()
@@ -1943,8 +1955,7 @@ pub fn open_panel_with_services(cx: &mut App, config: PanelOptions) {
             } else {
                 None
             };
-            let volume_osd =
-                services.is_some() && crate::notifications::PrivateBus::environment().is_ok();
+            let volume_osd = services.is_some() && crate::notifications::private_bus().is_ok();
             let control = crate::shell_control::ShellControl::with_services(
                 media.clone(),
                 volume_osd,

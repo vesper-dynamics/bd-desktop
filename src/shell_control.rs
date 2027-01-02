@@ -9,6 +9,7 @@ use std::{
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
+use tokio::sync::oneshot;
 
 /// Explicit compositor request or read-only snapshot.
 #[derive(Debug, Serialize)]
@@ -151,7 +152,10 @@ pub struct ControlSnapshot {
     /// True only in the native compositor, not previews.
     #[serde(default)]
     pub native_session: bool,
-    /// Native logout waits for applications to close.
+    /// Whether there is a session to leave. In a preview, only the preview.
+    #[serde(default)]
+    pub logout_available: bool,
+    /// Logging out waits for applications to close.
     #[serde(default)]
     pub logout_pending: bool,
     /// Real native locker is configured and installed.
@@ -200,10 +204,20 @@ pub struct ControlSnapshot {
     #[serde(default)]
     pub(crate) media_keys: Vec<MediaKey>,
 }
+impl ControlSnapshot {
+    /// Older compositors only said whether the session is native.
+    pub(crate) fn can_log_out(&self) -> bool {
+        self.ok && (self.logout_available || self.native_session)
+    }
+}
+/// The compositor gave no answer.
+const SILENT: &str = "Nested control unavailable";
+/// An action, and where to say whether the compositor accepted it.
+type Queued = (Action, Option<oneshot::Sender<Result<(), String>>>);
 /// Lightweight sender and in-memory view. Dropping it stops the worker.
 #[derive(Clone)]
 pub struct ShellControl {
-    sender: mpsc::SyncSender<Action>,
+    sender: mpsc::SyncSender<Queued>,
     shared: Arc<Mutex<ControlSnapshot>>,
     volume_event: Arc<Mutex<Option<MediaKey>>>,
     overview_event: Arc<Mutex<bool>>,
@@ -249,23 +263,32 @@ impl ShellControl {
             .name("bd-shell-control".into())
             .spawn(move || {
                 loop {
-                    let action = match receiver.recv_timeout(Duration::from_millis(250)) {
-                        Ok(action) => action,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            if media.is_some() || volume_osd || overview || launcher {
-                                Action::PollMedia
-                            } else {
-                                Action::Snapshot
+                    let (action, reply): Queued =
+                        match receiver.recv_timeout(Duration::from_millis(250)) {
+                            Ok(queued) => queued,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                if media.is_some() || volume_osd || overview || launcher {
+                                    (Action::PollMedia, None)
+                                } else {
+                                    (Action::Snapshot, None)
+                                }
                             }
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    };
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        };
                     // Each request is attempted exactly once. No effect replay.
                     let mut snapshot =
                         exchange(&path, &token, action).unwrap_or_else(|_| ControlSnapshot {
-                            error: Some("Nested control unavailable".into()),
+                            error: Some(SILENT.into()),
                             ..Default::default()
                         });
+                    if let Some(reply) = reply {
+                        let refused = !snapshot.ok && snapshot.error.as_deref() != Some(SILENT);
+                        let _ = reply.send(outcome(&snapshot));
+                        // A refusal describes the request, not the desktop.
+                        if refused {
+                            continue;
+                        }
+                    }
                     let toggle_launcher =
                         snapshot.ok && launcher && std::mem::take(&mut snapshot.toggle_launcher);
                     if snapshot.ok {
@@ -331,8 +354,31 @@ impl ShellControl {
     }
     /// Enqueue a deliberately selected action; never retry a full queue.
     pub fn send(&self, action: Action) -> bool {
-        self.sender.try_send(action).is_ok()
+        self.sender.try_send((action, None)).is_ok()
     }
+    /// Like [`Self::send`], and say whether the compositor accepted it. The
+    /// answer may be awaited on any executor; an error is for the user.
+    pub(crate) fn request(
+        &self,
+        action: Action,
+    ) -> impl Future<Output = Result<(), String>> + use<> {
+        let (reply, answer) = oneshot::channel();
+        let queued = self.sender.try_send((action, Some(reply))).is_ok();
+        async move {
+            let gone = || "the desktop did not answer".to_owned();
+            if !queued {
+                return Err(gone());
+            }
+            answer.await.map_err(|_| gone())?
+        }
+    }
+}
+fn outcome(response: &ControlSnapshot) -> Result<(), String> {
+    if response.ok {
+        return Ok(());
+    }
+    let reason = response.error.clone();
+    Err(reason.unwrap_or_else(|| "the desktop refused".into()))
 }
 fn exchange(path: &Path, token: &str, action: Action) -> std::io::Result<ControlSnapshot> {
     let mut stream = UnixStream::connect(path)?;
@@ -372,6 +418,21 @@ fn requests_are_typed_and_no_shell_command_exists() {
     assert_eq!(value["action"]["kind"], "activate");
     assert_eq!(value["action"]["id"], "window-1");
     assert_eq!(value["version"], 1);
+}
+
+#[test]
+fn a_refusal_is_not_an_acceptance() {
+    let response: ControlSnapshot = serde_json::from_value(serde_json::json!({
+        "ok": false, "workspace": 0, "windows": [], "error": "logout unavailable"
+    }))
+    .unwrap();
+    assert_eq!(outcome(&response), Err("logout unavailable".into()));
+    assert!(outcome(&ControlSnapshot::default()).is_err());
+    let accepted = ControlSnapshot {
+        ok: true,
+        ..Default::default()
+    };
+    assert_eq!(outcome(&accepted), Ok(()));
 }
 
 #[test]

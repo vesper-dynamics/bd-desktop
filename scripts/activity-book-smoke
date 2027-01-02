@@ -1,58 +1,66 @@
-#!/usr/bin/env bash
-# Real activity feed and book in a disposable private Baby Dragon compositor.
-set -euo pipefail
-ulimit -c 0
-cd "$(dirname "$0")/.."
-root="$PWD"
-if [[ "${1:-}" != --isolated ]]; then
-    target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
-    CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-desktop --example appearance-capture --example overview-input
-    "$root/../bd-testkit/scripts/build-runtime"
-    comp="$root/../bd-compositor/target/debug/bd-compositor"
-    test -x "$comp"
-    mkdir -p "$root/target"
-    logs=$(mktemp -d "$root/target/activity-book-smoke.XXXXXX")
-    echo "Private activity book smoke: $logs"
-    exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
-        set -e
-        mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
-        mkdir -m1777 /tmp/.X11-unix
-        exec "$1/scripts/activity-book-smoke" --isolated "$2" "$3" "$4"
-    ' bash "$root" "$logs" "$target" "$comp"
-fi
-test "$$" = 1 && test "$(id -u)" = 0 && test "$(stat -f -c %T /tmp)" = tmpfs
-test ! -e /tmp/.X0-lock
-logs=$2 target=$3 comp=$4
-# Reuse the guarded virtual-seat input/capture fixture namespace prefix.
-tmp=$(mktemp -d /tmp/bd-panel-layout-smoke.XXXXXX)
-mkdir -p "$tmp"/{home,run,config,cache,state,data/applications}
-chmod 700 "$tmp/run"
-cat >"$tmp/data/applications/org.fixture.Editor.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=Editor fixture
-Exec=foot --app-id=org.fixture.Editor /usr/bin/sleep 40
-ENTRY
-cat >"$tmp/data/applications/org.babydragon.activity.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=Activity
-Exec=bd-desktop --activity-book
-ENTRY
-trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
-cat >"$tmp/inner.sh" <<'INNER'
-#!/bin/bash
-set -euo pipefail
-host= comp=
-cleanup() { for p in "$comp" "$host"; do [[ -z "$p" ]] || kill -TERM "$p" 2>/dev/null || true; done; }
-trap cleanup EXIT
-kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1440 --height 900 >"$TMPROOT/host.log" 2>&1 & host=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-host" ]] && break; kill -0 "$host"; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-host"
-WAYLAND_DISPLAY=bd-host "$SESSION" "$COMP" --nested --screencopy on --shell-program "$DESKTOP" --shell-arg --panel --shell-arg --panel-default-edge --shell-arg bottom --shell-arg --panel-default-reserve --shell-arg --live-tasks >"$TMPROOT/comp.log" 2>&1 & comp=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-dragon-1" ]] && break; kill -0 "$comp"; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-dragon-1"
-COMPPID="$comp" python3 "$ROOT/scripts/activity-book-probe.py"
-kill -0 "$comp"
-INNER
-env -i PATH=/usr/bin:/bin HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_STATE_HOME="$tmp/state" XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen ROOT="$root" TMPROOT="$tmp" LOGS="$logs" BD_LAYOUT_SMOKE=private SESSION="$root/../bd-session/target/debug/bd-session" COMP="$comp" DESKTOP="$target/debug/bd-desktop" INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" timeout -k 2s 65s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"
+#!/usr/bin/env python3
+"""Real activity feed and book. The app title is a deliberate sentinel that must not be kept."""
+from pathlib import Path
+import json
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bd-testkit"))
+from bd_testkit import run, wait
+
+
+SECRET = "PRIVATE SENTINEL"
+
+
+def test(kit):
+    kit.app_entry("Editor fixture", "foot", ident="org.fixture.Editor")
+    kit.app_entry("Activity", "bd-desktop --activity-book", ident="org.babydragon.activity")
+    shell = kit.programs["bd-desktop"]
+    desktop = kit.desktop(shell=[shell, "--panel", "--panel-default-edge", "bottom", "--panel-default-reserve", "--live-tasks"])
+    book = Path(os.environ.get("XDG_STATE_HOME", kit.home / ".local/state")) / "baby-dragon/activity-book/book.json"
+    read = lambda: json.loads(book.read_text())
+
+    def observed(kind, app=None):
+        return any(row["event"]["kind"] == kind and app in (None, row["event"].get("app")) for row in read()["rows"])
+
+    desktop.wait(lambda s: s["mapped_panels"] == 1, "the panel")
+    wait(lambda: observed("desktop_started"), "the start to be kept")
+    time.sleep(1)
+    app = desktop.app("foot", "--app-id=org.fixture.Editor", f"--title={SECRET} NEVER STORE", "/usr/bin/sleep", "40")
+    wait(lambda: observed("app_opened", "Editor fixture"), "the opened app")
+    desktop.control("workspace", index=1)
+    wait(lambda: observed("workspace"), "the workspace change")
+    app.terminate()
+    wait(lambda: observed("app_closed", "Editor fixture"), "the closed app")
+    desktop.control("workspace", index=0)
+    assert SECRET not in book.read_text()
+    packet = subprocess.check_output([shell, "--activity-context"], timeout=5).decode()
+    assert len(packet) < 16384 and "Editor fixture" in packet and SECRET not in packet and '"boot":' not in packet
+
+    desktop.app("bd-desktop", "--activity-book")
+    window, = desktop.windows(1)
+    time.sleep(1)
+    window.image("book")
+    window.click(24, 21)
+    window.image("menu")
+    window.click(136, 64)
+    wait(lambda: read()["paused"], "the pause")
+    desktop.control("workspace", index=1)
+    time.sleep(1)
+    paused = read()
+    assert paused["paused"]
+    desktop.control("workspace", index=0)
+    time.sleep(1)
+    assert read() == paused, "a paused book must not change"
+    window.click(24, 21)
+    window.click(136, 98)
+    window.image("clear-review")
+    assert read() == paused, "asking first must not clear anything"
+    window.click(window.width - 90, 162)
+    wait(lambda: not read()["rows"], "the cleared book")
+    window.image("cleared")
+
+
+run(test, {"bd-desktop": ["bd-desktop"]})

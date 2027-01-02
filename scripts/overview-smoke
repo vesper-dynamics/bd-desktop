@@ -1,44 +1,81 @@
-#!/usr/bin/env bash
-# Actual isolated workspace overview with independent synthetic virtual-seat input.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-root="$PWD"
-if [[ "${1:-}" != --isolated ]]; then
-    target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
-    CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture
-    "$root/../bd-testkit/scripts/build-runtime"
-    comp="$root/../bd-compositor/target/debug/bd-compositor"
-    test -x "$comp"
-    mkdir -p "$root/target"
-    logs=$(mktemp -d "$root/target/overview-smoke.XXXXXX")
-    echo "Private overview smoke: $logs"
-    exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
-        set -e
-        mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
-        mkdir -m1777 /tmp/.X11-unix
-        exec "$1/scripts/overview-smoke" --isolated "$2" "$3" "$4"
-    ' bash "$root" "$logs" "$target" "$comp"
-fi
-test "$$" = 1 && test "$(id -u)" = 0 && test "$(stat -f -c %T /tmp)" = tmpfs
-test ! -e /tmp/.X0-lock
-logs=$2 target=$3 comp=$4
-tmp=$(mktemp -d /tmp/bd-overview-smoke.XXXXXX)
-mkdir -p "$tmp"/{home,run,config,cache,data}
-chmod 700 "$tmp/run"
-trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
-cat >"$tmp/inner.sh" <<'INNER'
-#!/bin/bash
-set -euo pipefail
-host= comp=
-cleanup() { for p in "$comp" "$host"; do [[ -z "$p" ]] || kill -TERM "$p" 2>/dev/null || true; done; }
-trap cleanup EXIT
-kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1440 --height 900 >"$TMPROOT/host.log" 2>&1 & host=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-host" ]] && break; kill -0 "$host"; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-host"
-WAYLAND_DISPLAY=bd-host "$SESSION" "$COMP" --nested --screencopy on --shell-program "$DESKTOP" --shell-arg --panel --shell-arg --reserve --shell-arg --live-tasks >"$TMPROOT/comp.log" 2>&1 & comp=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-dragon-1" ]] && break; kill -0 "$comp"; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-dragon-1"
-COMPPID="$comp" python3 "$ROOT/scripts/overview-probe.py"
-kill -0 "$comp"
-INNER
-env -i PATH=/usr/bin:/bin HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen ROOT="$root" TMPROOT="$tmp" LOGS="$logs" BD_OVERVIEW_SMOKE=private SESSION="$root/../bd-session/target/debug/bd-session" COMP="$comp" DESKTOP="$target/debug/bd-desktop" INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" timeout -k 2s 65s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"
+#!/usr/bin/env python3
+"""The workspace overview, used only with the keyboard."""
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bd-testkit"))
+from bd_testkit import run, wait
+
+
+def test(kit):
+    desktop = kit.desktop(shell=[kit.programs["bd-desktop"], "--panel", "--reserve", "--live-tasks"])
+    state = desktop.wait(lambda s: s["mapped_layers"] == 1, "the panel")
+    assert state["tiling"] == [False] * 4, state
+    known = []
+
+    def app(title, color):
+        desktop.app("foot", "-c", "/dev/null", "-T", title, "-o", f"colors-dark.background={color}", "/usr/bin/sleep", "60")
+        # Those on another workspace are not drawn.
+        new = desktop.wait(lambda s: len(s["windows"]) == len(known) + 1, title)
+        known.append(next(w["id"] for w in new["windows"] if w["id"] not in known))
+        return known[-1]
+
+    inside = lambda s, workspace: {w["id"] for w in s["windows"] if w["workspace"] == workspace}
+    a, _ = app("Overview synthetic A", "782844"), app("Overview synthetic B", "285a78")
+    desktop.control("workspace", index=1)
+    c = app("Overview synthetic C", "1c684c")
+    desktop.control("workspace", index=0)
+
+    def overview(opened=True):
+        desktop.key("super+shift+w")
+        showing(opened)
+
+    def showing(opened):
+        desktop.wait(lambda s: s["mapped_layers"] == 1 + opened and s["exclusive_layer_focused"] == opened
+                     and s["work_height"] == state["work_height"], f"the overview {'open' if opened else 'closed'}")
+
+    def press(tabs):
+        """Use the control that many steps further."""
+        desktop.key(*["tab"] * tabs, "enter")
+
+    overview()
+    desktop.image("floating")
+    desktop.key("escape")
+    showing(False)
+    desktop.key("super+shift+t")
+    desktop.wait(lambda s: s["tiling"][0] and all(w["tiled"] for w in s["windows"] if w["workspace"] == 0), "tiled windows")
+    overview()
+    desktop.image("tiled")
+    press(1)  # Close
+    showing(False)
+    overview()
+    press(3)  # Tiling
+    desktop.wait(lambda s: not s["tiling"][0], "tiling to end from the overview")
+    desktop.key("escape")
+    showing(False)
+    desktop.key("super+shift+t")
+    desktop.wait(lambda s: s["tiling"][0], "tiling again")
+    overview()
+    press(4)  # The first window
+    desktop.image("selected")
+    press(11)  # Move to 3
+    desktop.wait(lambda s: a in inside(s, 2), "the window on workspace 3")
+    desktop.key("escape")
+    showing(False)
+    overview()
+    press(7)  # The window on workspace 2
+    press(6)  # Focus
+    desktop.wait(lambda s: s["workspace"] == 1 and any(w["id"] == c and w["active"] for w in s["windows"]), "the window in front")
+    showing(False)
+    overview()
+    desktop.image("moved")
+    overview(False)
+    overview()
+    press(2)  # Switch to workspace 1
+    desktop.wait(lambda s: s["workspace"] == 0, "the first workspace")
+    showing(False)
+    assert desktop.state()["tiling"] == [True, False, False, False]
+
+
+run(test, {"bd-desktop": ["bd-desktop"]})

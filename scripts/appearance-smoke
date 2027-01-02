@@ -1,74 +1,74 @@
-#!/usr/bin/env bash
-# No host display, X sockets, network, process namespace, DBus or audio adapter.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-root="$PWD"
-if [[ "${1:-}" != "--isolated" ]]; then
-    mode=${1:-readonly}
-    [[ "$mode" = readonly || "$mode" = --audio-controls ]]
-    target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
-    CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-desktop --example appearance-capture --example appearance-fixture
-    "$root/../bd-testkit/scripts/build-runtime"
-    comp="$root/../bd-compositor/target/debug/bd-compositor"
-    test -x "$comp"
-    mkdir -p "$root/target"
-    logs=$(mktemp -d "$root/target/appearance-smoke.XXXXXX")
-    echo "Synthetic smoke captures: $logs"
-    exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
-        set -e
-        mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
-        mkdir -m1777 /tmp/.X11-unix
-        exec "$1/scripts/appearance-smoke" --isolated "$2" "$3" "$4" "$5"
-    ' bash "$root" "$logs" "$target" "$comp" "$mode"
-fi
-test "$$" = 1 && test "$(id -u)" = 0 && test "$(stat -f -c %T /tmp)" = tmpfs
-test ! -e /tmp/.X0-lock
-logs=$2 target=$3 comp=$4 mode=$5
-tmp=$(mktemp -d /tmp/bd-appearance-smoke.XXXXXX)
-mkdir -p "$tmp"/{home,run,config,cache,data,bin}
-chmod 700 "$tmp/run"
-trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
-cat > "$tmp/bin/wpctl" <<'MOCK'
-#!/usr/bin/python3
-import os, pathlib, sys
-root = pathlib.Path(os.environ["TMPROOT"])
-args = sys.argv[1:]
-writes = root / "audio-writes"
-state = root / "audio-state"
-volume, muted = state.read_text().split() if state.exists() else ("73", "1")
-if args == ["inspect", "@DEFAULT_AUDIO_SINK@"]:
-    print('id 42, type PipeWire:Interface:Node')
-    if not (root / "ambiguous-sink").exists():
-        print('  * object.serial = "101"')
-    print('  * media.class = "Audio/Sink"')
-elif args in (["get-volume", "@DEFAULT_AUDIO_SINK@"], ["get-volume", "42"]):
-    with (root / "audio-reads").open("a") as f: f.write("x")
-    print(f"Volume: {int(volume)/100:.2f}" + (" [MUTED]" if muted == "1" else ""))
-elif os.environ["AUDIO_MODE"] == "--audio-controls" and not (root / "ambiguous-sink").exists() and args == ["set-mute", "42", "0"]:
-    state.write_text(f"{volume} 0")
-    with writes.open("a") as f: f.write("mute 42 0\n")
-elif os.environ["AUDIO_MODE"] == "--audio-controls" and not (root / "ambiguous-sink").exists() and args == ["set-volume", "-l", "1.0", "42", "0.78"]:
-    state.write_text(f"78 {muted}")
-    with writes.open("a") as f: f.write("volume 42 78\n")
-else:
-    (root / "unexpected-audio-write").touch()
-    sys.exit(1)
-MOCK
-chmod +x "$tmp/bin/wpctl"
-cat > "$tmp/inner.sh" <<'INNER'
-#!/bin/bash
-set -euo pipefail
-host= comp=
-cleanup() { for pid in "${comp:-}" "${host:-}"; do [[ -z "$pid" ]] || kill -TERM "$pid" 2>/dev/null || true; done; }
-trap cleanup EXIT
-"$FIXTURE" set first
-kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1440 --height 900 >"$TMPROOT/host.log" 2>&1 & host=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-host" ]] && break; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-host"
-WAYLAND_DISPLAY=bd-host "$SESSION" "$COMP" --nested --screencopy on --media-keys on --shell-program /usr/bin/python3 --shell-arg "$ROOT/scripts/appearance-control-fixture.py" >"$TMPROOT/comp.log" 2>&1 & comp=$!
-for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-dragon-1" ]] && break; sleep .1; done
-test -S "$XDG_RUNTIME_DIR/bd-dragon-1"
-python3 "$ROOT/scripts/appearance-probe.py"
-kill -0 "$comp"
-INNER
-env -i PATH="$tmp/bin:/usr/bin:/bin" HOME="$tmp/home" USER=fixture XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen ROOT="$root" TMPROOT="$tmp" LOGS="$logs" BD_APPEARANCE_SMOKE=private AUDIO_MODE="$mode" SESSION="$root/../bd-session/target/debug/bd-session" COMP="$comp" DESKTOP="$target/debug/bd-desktop" FIXTURE="$target/debug/examples/appearance-fixture" CAPTURE="$target/debug/examples/appearance-capture" timeout -k 2s 65s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"
+#!/usr/bin/env python3
+"""Wallpaper changes, workspace and volume messages, with real media keys on a stand-in sound server."""
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bd-testkit"))
+from bd_testkit import run, wait
+
+
+def test(kit):
+    from PIL import Image
+    kit.files.mkdir(exist_ok=True)
+    sound = kit.sound()
+    kit.write(sound / "volume", "0.73")
+    kit.write(sound / "muted", "1")
+
+    def wallpaper(name, color):
+        """A picture of two shades, chosen through the shared settings."""
+        picture = Image.new("RGB", (640, 480), color)
+        picture.paste(tuple(min(v + 24, 255) for v in color), (0, 0, 320, 480))
+        picture.save(kit.files / f"{name}.png")
+        subprocess.run([kit.programs["example:appearance-fixture"], kit.files / f"{name}.png"], check=True)
+
+    wallpaper("first", (210, 48, 55))
+    controls = ["--audio-controls"] if "--audio-controls" in kit.args else []
+    desktop = kit.desktop(shell=[kit.programs["bd-desktop"], "--panel", "--reserve", "--background", "--live-tasks",
+                                 "--system-status", *controls], options=["--media-keys", "on"], private_bus=True)
+    state = desktop.wait(lambda s: s["mapped_layers"] == 2, "panel and wallpaper")
+    assert state["work_height"] < desktop.height
+    middle = lambda name: desktop.image(name).getpixel((desktop.width // 2, desktop.height // 3))
+    wait(lambda: (p := middle("first"))[0] > 150 and max(p[1:]) < 110, "the first wallpaper")
+    desktop.move(640, 300)
+
+    def message(name):
+        """A short message, low in the middle, that leaves by itself."""
+        desktop.wait(lambda s: s["mapped_layers"] == 3, f"the {name} message")
+
+        def complete():
+            image = desktop.image(name, 0)
+            dark = [max(image.getpixel((desktop.width // 2 + x, desktop.height - y))) < 100 for x in (-120, 120) for y in (125, 35)]  # Clear of its text.
+            return all(dark) and image.getpixel((desktop.width // 5, desktop.height // 6))[0] > 140
+
+        wait(complete, f"the whole {name} message", 2)
+        desktop.wait(lambda s: s["mapped_layers"] == 2, f"the {name} message to leave")
+
+    desktop.control("workspace", index=1)
+    message("workspace")
+    requests = lambda: (sound / "log").read_text().splitlines() if (sound / "log").exists() else []
+    desktop.key("mute")
+    message("mute")
+    if controls:
+        assert (sound / "muted").read_text() == "0"
+        desktop.key("volumeup")
+        message("volume-up")
+        assert (sound / "volume").read_text().startswith("0.78"), requests()
+        done = requests()
+        (sound / "absent").touch()
+        time.sleep(0.5)
+        desktop.key("volumedown")
+        message("no-sound")
+        assert requests() == done, "nothing may be changed without a sound server"
+    else:
+        assert not requests(), "a shell without sound controls only shows the volume"
+
+    wallpaper("second", (38, 185, 192))
+    wait(lambda: (p := middle("second"))[0] < 100 and min(p[1:]) > 140, "the second wallpaper")
+    (kit.files / "second.png").write_bytes(b"no longer a picture")
+    wait(lambda: max(middle("fallback")) < 90, "the plain background")
+
+
+run(test, {"bd-desktop": ["bd-desktop", "example:appearance-fixture"]},
+    options={"--audio-controls": "let the shell change the volume"})

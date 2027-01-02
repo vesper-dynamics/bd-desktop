@@ -186,7 +186,7 @@ impl Handle {
         }
     }
     pub(crate) fn start() -> Option<Self> {
-        Self::on_bus(PrivateBus::environment().ok()?)
+        Self::on_bus(crate::notifications::private_bus().ok()?)
     }
     fn on_bus(bus: PrivateBus) -> Option<Self> {
         let state = Arc::new(Mutex::new(Snapshot::default()));

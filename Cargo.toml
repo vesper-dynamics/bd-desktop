@@ -1,34 +1,98 @@
 [package]
 name = "bd-desktop"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 license = "MIT"
 publish = false
 description = "Baby Dragon desktop shell on the shared GPUI foundation"
 
+[features]
+default = ["shell"]
+# The desktop shell itself. Without it, this crate only finds, starts and
+# chooses applications, and builds no user interface.
+shell = [
+    "dep:bd-collaboration",
+    "dep:bd-context",
+    "dep:bd-gui",
+    "dep:bd-search",
+    "dep:bd-system",
+    "dep:futures-channel",
+    "dep:image",
+    "dep:jiff",
+    "dep:libc",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:smallvec",
+    "dep:tokio",
+    "dep:wayland-client",
+    "dep:wayland-protocols",
+    "dep:zbus",
+    "bd-theme/wallpaper",
+]
+
 [dependencies]
-bd-session = { version = "^0.2.0", path = "../bd-session", default-features = false }
-bd-theme = { version = "^0.6.0", path = "../bd-theme", features = ["settings", "wallpaper"] }
-image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
-libc = "=0.2.192"
-smallvec = "1"
-bd-gui = { version = "^0.8.0", path = "../bd-gui" }
-bd-search = { version = "^0.6.0", path = "../bd-search" }
-bd-collaboration = { version = "^0.6.0", path = "../bd-collaboration" }
-bd-context = { version = "^0.7.0", path = "../bd-context" }
-futures-channel = "=0.3.34"
-wayland-client = "=0.31.15"
-wayland-protocols = { version = "=0.32.13", features = ["client", "staging", "server"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-zbus = { version = "=5.19.0", features = ["blocking-api"] }
-jiff = "=0.2.46"
+bd-session = { version = "^0.2.1", path = "../bd-session", default-features = false }
+bd-theme = { version = "^0.6.0", path = "../bd-theme", features = ["settings"] }
+
+# Only for the shell.
+bd-system = { version = "^0.1.1", path = "../bd-system", optional = true }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
+libc = { version = "=0.2.192", optional = true }
+smallvec = { version = "1", optional = true }
+bd-gui = { version = "^0.8.0", path = "../bd-gui", optional = true }
+bd-search = { version = "^0.6.0", path = "../bd-search", optional = true }
+bd-collaboration = { version = "^0.6.0", path = "../bd-collaboration", optional = true }
+bd-context = { version = "^0.7.0", path = "../bd-context", optional = true }
+futures-channel = { version = "=0.3.34", optional = true }
+wayland-client = { version = "=0.31.15", optional = true }
+wayland-protocols = { version = "=0.32.13", features = ["client", "staging", "server"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+zbus = { version = "=5.19.0", features = ["blocking-api"], optional = true }
+jiff = { version = "=0.2.46", optional = true }
+tokio = { version = "1", features = ["macros", "rt", "signal", "sync", "time"], optional = true }
 
 [dev-dependencies]
 wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
 wayland-protocols-plasma = { version = "=0.3.12", features = ["client"] }
 tempfile = "=3.27.0"
 wayland-server = "=0.31.14"
+
+[[bin]]
+name = "bd-desktop"
+required-features = ["shell"]
+
+[[example]]
+name = "appearance-capture"
+required-features = ["shell"]
+
+[[example]]
+name = "appearance-fixture"
+required-features = ["shell"]
+
+[[example]]
+name = "attention_check"
+required-features = ["shell"]
+
+[[example]]
+name = "headless_check"
+required-features = ["shell"]
+
+[[example]]
+name = "overview-input"
+required-features = ["shell"]
+
+[[example]]
+name = "services_check"
+required-features = ["shell"]
+
+[[example]]
+name = "suite_check"
+required-features = ["shell"]
+
+[[test]]
+name = "catalog"
+required-features = ["shell"]
 
 [lints.rust]
 unsafe_code = "forbid"

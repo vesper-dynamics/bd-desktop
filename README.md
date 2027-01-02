@@ -200,11 +200,10 @@ host icon theme. Missing icons use labels/glyphs. Layouts are session-shell
 preferences, separate from shared appearance bundles.
 
 `./scripts/panel-layout-smoke` uses only disposable XDG data/settings and
-a fresh virtual KWin/Baby Dragon seat. It exercises actual Settings draft editing,
+a fresh bd-testkit desktop. It exercises actual Settings draft editing,
 workspace count and pin ordering, explicit Save, real bottom dock geometry/work-area
-and exact launcher review. The optional Pillow screenshot checks inspect
-synthetic icon color changes. Physical displays, multi-panel placement,
-vertical edges and automatic hide are not covered.
+and single launches. Pillow checks the pictures. Physical displays, multi-panel
+placement, vertical edges and automatic hide are not covered.
 
 ### Live workspace overview
 
@@ -273,17 +272,13 @@ bounded authenticated same-owner SNI registration, icon-name lookup, explicit
 Activate and disconnected-item removal; DBusMenu and pixmap-only icons remain
 future work.
 
-The default launcher enables read-only system status (WirePlumber default sink,
-NetworkManager connectivity and UPower battery/power where available).
-No status sample changes a setting. Explicitly passing the third argument
-`--audio-controls` enables the nested panel's volume/mute controls; these affect
-the **shared host default audio sink**, so the default is read-only. Stale
-audio actions are rejected when observed state or sink identity differs.
-The external `wpctl` inspection and numeric-ID write are not a transactional
-PipeWire compare-and-swap; concurrent graph/ID changes in the final
-check-to-write gap cannot be ruled out. An atomic native adapter is future work.
-Network and power remain read-only; no sleep,
-reboot, logout or lock operation is implemented here.
+`--system-status` shows network, sound, battery, power and removable drives
+through [bd-system](https://github.com/vesper-dynamics/bd-system), which starts
+no service. Passing `--audio-controls` lets the nested panel change volume and
+mute; these affect the **shared host default audio sink**, so the default is
+read-only. An action reaches the device that was shown or fails. Log out ends
+only the nested desktop. Lock, restart and shut down appear in native sessions
+only.
 
 `../baby-dragon/scripts/notification-smoke [top|bottom]` exercises private
 virtual KWin, a real D-Bus notification, actual mapped toast, replacement and
