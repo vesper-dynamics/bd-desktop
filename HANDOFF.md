@@ -25,6 +25,9 @@ Updated 2026-12-31.
 
 ## Broken or untested
 
+- The full Split smoke in both Dragon and Light times out waiting for the new
+  terminal to focus after Ctrl+Alt+T from Settings. The screenshot-only
+  `--split-capture` and `--split-capture-light` flows pass, including the media mini.
 - The tray, media, task menu and workspace overview popovers still vanish at once.
 - Notifications from services outside the session's own bus do not arrive. Browser
   notifications are untested; Firefox would not start in the test session.

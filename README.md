@@ -10,9 +10,9 @@ The shell brings together live workspace controls, pinned applications, shared a
 
 **Development snapshot.** Run the cooperating shell safely inside an existing desktop; the native compositor path remains experimental. This is not a production login or authentication environment.
 
-![Actual Baby Dragon Split desktop in Material Dark with Apps grid and Vesper Dusk wallpaper](assets/screenshots/split-apps.png)
+![Actual Baby Dragon Split desktop in Dragon with Apps grid and the built-in wallpaper](assets/screenshots/split-apps.png)
 
-*Actual 1280 × 800 nested Wayland capture of Split in Material Dark with staged app entries. The search input stays at the bottom. No host desktop, user files or mockup.*
+*Actual 1280 × 800 nested Wayland capture of Split in Dragon with staged app entries and their actual artwork. The search input stays at the bottom. No host desktop, user files or mockup.*
 
 ![Actual Material Light Split shell and Apps grid](assets/screenshots/split-apps-light.png)
 

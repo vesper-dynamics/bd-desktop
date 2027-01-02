@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 root="$PWD"
 if [[ "${1:-}" != --isolated ]]; then
     mode=${1:-test}
-    case "$mode" in test|--gallery-dark|--gallery-light|--split|--split-light|--split-default) ;; *) echo "Usage: daily-driver-smoke [--gallery-dark|--gallery-light|--split|--split-light|--split-default]" >&2; exit 2;; esac
+    case "$mode" in test|--gallery-dark|--gallery-light|--split|--split-light|--split-default|--split-capture|--split-capture-light) ;; *) echo "Usage: daily-driver-smoke [--gallery-dark|--gallery-light|--split|--split-light|--split-default|--split-capture|--split-capture-light]" >&2; exit 2;; esac
     target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
     cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture --example appearance-fixture
     (cd ../bd-settings && CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-settings)
@@ -192,6 +192,22 @@ cat >"$tmp/config/baby-dragon/panel.json" <<'JSON'
 }
 JSON
 
+# The screenshot-only fixture uses current app identities and their actual artwork,
+# leaving the regression fixture and its fixed input targets unchanged.
+if [[ "$mode" == --split-capture* ]]; then
+    for app in files edit chat monitor video viewer settings player; do
+        cp -r "$root/../bd-$app/assets/icons/hicolor/." "$tmp/data/icons/hicolor/"
+    done
+    for pair in notes:chat calc:player; do
+        old=${pair%%:*} new=${pair#*:}
+        cp "$root/../bd-$new/assets/org.babydragon.$new.desktop" "$tmp/data/applications/"
+        sed -i "s|^Exec=.*|Exec=foot -a org.babydragon.$new /usr/bin/sleep 60|" "$tmp/data/applications/org.babydragon.$new.desktop"
+        rm "$tmp/data/applications/org.babydragon.$old.desktop"
+        sed -i "s/org.babydragon.$old.desktop/org.babydragon.$new.desktop/g" "$tmp/config/baby-dragon/panel.json"
+    done
+    sed -i 's/^Name=Vesper Edit$/Name=Edit/' "$tmp/data/applications/org.babydragon.edit.desktop"
+fi
+
 # Seed shared theme palette to Vesper Dusk.
 cat >"$tmp/config/baby-dragon/settings.json" <<'JSON'
 {
@@ -206,7 +222,7 @@ if [[ "$mode" == --split* ]]; then
     python3 - "$tmp/config/baby-dragon/panel.json" "$mode" <<'PYSPLIT'
 import json, pathlib, sys
 p=pathlib.Path(sys.argv[1]); d=json.loads(p.read_text()); d["presentation"]="split"; p.write_text(json.dumps(d))
-if sys.argv[2] == "--split-light":
+if sys.argv[2] in ("--split-light", "--split-capture-light"):
     settings=p.with_name("settings.json"); d=json.loads(settings.read_text()); d["theme"]="light"; settings.write_text(json.dumps(d))
 PYSPLIT
 elif [[ "$mode" != test ]]; then
@@ -228,7 +244,7 @@ fi
 
 # Default mode deliberately has no shared appearance document. Other
 # modes register the disposable wallpaper through the reviewed ThemeStore.
-if [[ "$mode" == --split-default ]]; then
+if [[ "$mode" == --split-default || "$mode" == --split-capture ]]; then
     rm -- "$tmp/config/baby-dragon/settings.json"
 else
     TMPROOT="$tmp" XDG_CONFIG_HOME="$tmp/config" BD_APPEARANCE_SMOKE=private \

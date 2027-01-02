@@ -155,10 +155,28 @@ def click(x, y):
     key("click", x + offset[0], y + offset[1])
 
 
+def capture_media():
+    # Real app projection on the isolated bus. The mini appears separately from the app dock.
+    fixture = subprocess.Popen(["python3", os.environ["ROOT"] + "/scripts/split-media-fixture.py"], env=nested)
+    try:
+        wait(lambda: (root / "mini-ready").exists(), "private media fixture")
+        time.sleep(2.5)
+        shot("split-media")
+        # Media controls are deliberately clicked in the rendered mini (not sent directly via D-Bus).
+        click(970, panel_y)
+        wait(lambda: (root / "mini-action").exists(), "interactive media mini")
+        assert (root / "mini-action").read_text() == "Pause"
+        print("PASS actual interactive media mini", flush=True)
+    finally:
+        fixture.terminate()
+        fixture.wait(timeout=5)
+    time.sleep(2)
+    shot("split-media-gone")
+
 if split:
     base = snapshot()["mapped_layers"]
     shot("split-rest")
-    if os.environ["GALLERY_MODE"] == "--split-default":
+    if os.environ["GALLERY_MODE"] in ("--split-default", "--split-capture"):
         from PIL import Image
         assert not (root / "config/baby-dragon/settings.json").exists(), "default must not persist an implicit preference"
         # Decoding the 4K default is asynchronous. Wait for actual red art
@@ -194,7 +212,8 @@ if split:
             return tuple(pixels.getpixel((x, 25)) for x in (550, 730))
     assert island_edge("split-hover") != island_edge("split-rest"), "bell did not extend"
     assert island_edge("split-hover-leave") == island_edge("split-rest"), "bell remained after leaving the layer"
-    dbus_notify("Vesper Edit", "Build complete", "Synthetic private notification", timeout=10000)
+    dbus_notify("Edit" if os.environ["GALLERY_MODE"].startswith("--split-capture") else "Vesper Edit",
+                "Build complete", "Synthetic private notification", timeout=10000)
     wait(lambda: snapshot()["mapped_layers"] == base + 1, "notification banner")
     shot("split-notice")
     key("motion", 640 + offset[0], 26 + offset[1])
@@ -221,6 +240,11 @@ if split:
     wait(lambda: snapshot()["mapped_layers"] == base + 1, "split sound")
     key("motion", 640 + offset[0], 200 + offset[1])
     shot("split-settings")
+    if os.environ["GALLERY_MODE"].startswith("--split-capture"):
+        click(640, 400)
+        wait(lambda: snapshot()["mapped_layers"] == base, "quick settings closed")
+        capture_media()
+        raise SystemExit(0)
     # Physical input through the nested Wayland path, with a private wpctl
     # adapter which records actual command values and observable mute state.
     volume_file = root / "home/fixture-volume"
@@ -466,22 +490,7 @@ if split:
     control({"kind":"close","id":wid})
     wait(lambda:not snapshot()["windows"],"existing app closed after restart")
     print("PASS shell automatically restarted; ordinary app survived",flush=True)
-    # Real app projection on the isolated bus. The mini appears separately from the app dock.
-    fixture = subprocess.Popen(["python3", os.environ["ROOT"] + "/scripts/split-media-fixture.py"], env=nested)
-    try:
-        wait(lambda: (root / "mini-ready").exists(), "private media fixture")
-        time.sleep(2.5)
-        shot("split-media")
-        # Media controls are deliberately clicked in the rendered mini (not sent directly via D-Bus).
-        click(970, panel_y)
-        wait(lambda: (root / "mini-action").exists(), "interactive media mini")
-        assert (root / "mini-action").read_text() == "Pause"
-        print("PASS actual interactive media mini", flush=True)
-    finally:
-        fixture.terminate()
-        fixture.wait(timeout=5)
-    time.sleep(2)
-    shot("split-media-gone")
+    capture_media()
     # Switch back to a legacy panel via the same saved Settings layout path.
     cfg=json.loads(layout_path.read_text())
     cfg["presentation"]="panel"
