@@ -1,9 +1,12 @@
 # bd-desktop · handoff
 
-Updated 2026-12-31.
+Updated 2027-01-02.
 
 ## True now
 
+- Dragon and Light Split tests build the runtime, open a terminal with
+  Ctrl+Alt+T from Settings and verify typing without clicking.
+- Audio helpers run without session secrets and with bounded output and time.
 - One panel process owns the shell. Split is the main layout: workspaces left,
   clock and notices centre, status right, dock below. Panel, dock and islands remain.
 - Super+Space and the dock open the same app search. Pinned apps open with one click.
@@ -25,9 +28,6 @@ Updated 2026-12-31.
 
 ## Broken or untested
 
-- The full Split smoke in both Dragon and Light times out waiting for the new
-  terminal to focus after Ctrl+Alt+T from Settings. The screenshot-only
-  `--split-capture` and `--split-capture-light` flows pass, including the media mini.
 - The tray, media, task menu and workspace overview popovers still vanish at once.
 - Notifications from services outside the session's own bus do not arrive. Browser
   notifications are untested; Firefox would not start in the test session.

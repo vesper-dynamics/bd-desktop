@@ -11,11 +11,12 @@ if [[ "${1:-}" != --isolated ]]; then
     mode=${1:-test}
     case "$mode" in test|--gallery-dark|--gallery-light|--split|--split-light|--split-default|--split-capture|--split-capture-light) ;; *) echo "Usage: daily-driver-smoke [--gallery-dark|--gallery-light|--split|--split-light|--split-default|--split-capture|--split-capture-light]" >&2; exit 2;; esac
     target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
-    cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture --example appearance-fixture
+    CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture --example appearance-fixture
     (cd ../bd-settings && CARGO_TARGET_DIR="$target" cargo build --locked --bin bd-settings)
+    "$root/../bd-testkit/scripts/build-runtime"
     comp="$root/../bd-compositor/target/debug/bd-compositor"
     if [[ "$mode" == --split* ]]; then
-        (cd ../bd-ember && cargo build --locked --bin bd-ember)
+        (cd ../bd-ember && CARGO_TARGET_DIR="$PWD/target" cargo build --locked --bin bd-ember)
     fi
     test -x "$comp"
     mkdir -p "$root/target"
@@ -268,7 +269,7 @@ if [[ "$GALLERY_MODE" == --split* ]]; then
     audio=(--shell-arg --audio-controls)
     terminal=(--terminal-program "$EMBER" --terminal-arg -- --terminal-arg /usr/bin/sh --terminal-arg -c --terminal-arg 'read -r token; printf "%s" "$token" > "$HOME/terminal-focus-marker"; sleep 30')
 fi
-WAYLAND_DISPLAY=bd-host "${COMP//bd-compositor/bd-session}" "$COMP" --nested --screencopy on --media-keys on "${terminal[@]}" \
+WAYLAND_DISPLAY=bd-host "$SESSION" "$COMP" --nested --screencopy on --media-keys on "${terminal[@]}" \
     --shell-program "$DESKTOP" \
     --shell-arg --panel \
     --shell-arg --panel-default-edge --shell-arg bottom \
@@ -290,7 +291,7 @@ env -i PATH="$tmp/bin:/usr/bin:/bin" HOME="$tmp/home" USER=fixture XDG_RUNTIME_D
     LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="kwin_scripting.debug=true" \
     XDG_CURRENT_DESKTOP=BabyDragon XDG_SESSION_DESKTOP=baby-dragon \
     ROOT="$root" TMPROOT="$tmp" LOGS="$logs" GALLERY_MODE="$mode" BD_DAILY_SMOKE=private BD_OVERVIEW_SMOKE=private \
-    COMP="$comp" DESKTOP="$target/debug/bd-desktop" SETTINGS="$target/debug/bd-settings" \
+    SESSION="$root/../bd-session/target/debug/bd-session" COMP="$comp" DESKTOP="$target/debug/bd-desktop" SETTINGS="$target/debug/bd-settings" \
     EMBER="$root/../bd-ember/target/debug/bd-ember" \
     INPUT="$target/debug/examples/overview-input" CAPTURE="$target/debug/examples/appearance-capture" \
     timeout -k 2s 90s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh"

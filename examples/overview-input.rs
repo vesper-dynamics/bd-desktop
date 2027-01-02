@@ -99,7 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "tab" => &[15],
                 "backtab" => &[42, 15],
                 "enter" => &[28],
-                "terminal" => &[125, 28],
+                "terminal" => &[29, 56, 20],
                 _ => unreachable!(),
             };
             for key in keys {

@@ -62,11 +62,8 @@ impl LaunchSpec {
 
     fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
-        command
-            .args(&self.args)
-            .env_remove("BD_CONTROL_SOCKET")
-            .env_remove("BD_CONTROL_TOKEN")
-            .env_remove("BD_PRIVATE_BUS");
+        command.args(&self.args);
+        bd_session::environment::remove_secrets(&mut command);
         if let Some(cwd) = &self.cwd {
             command.current_dir(cwd);
         }

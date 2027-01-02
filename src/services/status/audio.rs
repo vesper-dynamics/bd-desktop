@@ -26,38 +26,54 @@ pub(super) trait AudioBackend {
     fn set_mute(&self, sink: SinkIdentity, mute: bool, permit: &dyn Fn() -> bool) -> bool;
 }
 fn run_wpctl(args: &[&str]) -> Option<String> {
-    let mut child = Command::new("wpctl")
-        .args(args)
+    let mut command = Command::new("wpctl");
+    command.args(args);
+    run_helper(command, Duration::from_millis(800))
+}
+
+// Read concurrently with the helper. A descendant may keep its output open
+// even after the helper has exited, so EOF and exit share the same deadline.
+fn run_helper(mut command: Command, limit: Duration) -> Option<String> {
+    use std::os::{fd::OwnedFd, unix::net::UnixStream};
+    const MAX: usize = 16 * 1024;
+    let (mut reader, writer) = UnixStream::pair().ok()?;
+    reader.set_nonblocking(true).ok()?;
+    bd_session::environment::remove_secrets(&mut command);
+    let mut child = command
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .stdout(OwnedFd::from(writer))
         .spawn()
         .ok()?;
-    let deadline = Instant::now() + Duration::from_millis(800);
-    loop {
-        match child.try_wait() {
-            Ok(Some(exit)) => {
-                if !exit.success() {
-                    return None;
+    drop(command);
+    let deadline = Instant::now() + limit;
+    let mut bytes = Vec::new();
+    let mut chunk = [0; 4096];
+    let mut eof = false;
+    while Instant::now() < deadline {
+        if !eof {
+            match reader.read(&mut chunk) {
+                Ok(0) => eof = true,
+                Ok(n) if bytes.len() + n <= MAX => {
+                    bytes.extend_from_slice(&chunk[..n]);
+                    continue;
                 }
-                let mut value = String::new();
-                child
-                    .stdout
-                    .take()?
-                    .take(16 * 1024 + 1)
-                    .read_to_string(&mut value)
-                    .ok()?;
-                return (value.len() <= 16 * 1024).then_some(value);
-            }
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                _ => break,
             }
         }
+        match child.try_wait() {
+            Ok(Some(status)) if !status.success() => return None,
+            Ok(Some(_)) if eof => return String::from_utf8(bytes).ok(),
+            Err(_) => break,
+            _ => std::thread::sleep(Duration::from_millis(5)),
+        }
     }
+    _ = child.kill();
+    _ = child.wait();
+    None
 }
+
 fn parse_audio(text: &str) -> Option<Audio> {
     let mut fields = text.split_whitespace();
     if fields.next()? != "Volume:" {
@@ -333,6 +349,22 @@ pub(super) fn parse_test_audio() -> Audio {
 mod tests {
     use super::*;
     use std::cell::Cell;
+    #[test]
+    fn helper_gets_no_authority_and_cannot_hold_output_open() {
+        let mut child = Command::new("/bin/sh");
+        for name in bd_session::environment::SECRETS {
+            child.env(name, "fixture");
+        }
+        child.args(["-c",r#"printf '%s' "$BD_CONTROL_TOKEN$BD_PRIVATE_BUS$BD_SESSION_LINK$BD_BRIDGE_SOCKET$BD_CONTROL_SOCKET""#]);
+        assert_eq!(
+            run_helper(child, Duration::from_secs(1)).as_deref(),
+            Some("")
+        );
+        let mut held = Command::new("/bin/sh");
+        held.args(["-c", "sleep 0.4 &"]);
+        assert!(run_helper(held, Duration::from_millis(80)).is_none());
+    }
+
     struct Fake {
         current: Cell<Audio>,
         writes: Cell<usize>,
