@@ -214,7 +214,7 @@ impl Launcher {
         let query = match FieldQuery::parse(filter, &SEARCH_FIELDS) {
             Ok(q) => q,
             Err(e) => {
-                self.error = Some(e.into());
+                self.error = Some(e.to_string());
                 return;
             }
         };

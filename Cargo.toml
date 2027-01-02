@@ -11,10 +11,10 @@ bd-theme = { version = "^0.5.0", path = "../bd-theme", features = ["settings", "
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 libc = "=0.2.192"
 smallvec = "1"
-bd-gui = { version = "^0.6.0", path = "../bd-gui" }
-bd-search = { version = "^0.5.0", path = "../bd-search" }
+bd-gui = { version = "^0.7.0", path = "../bd-gui" }
+bd-search = { version = "^0.6.0", path = "../bd-search" }
 bd-collaboration = { version = "^0.5.0", path = "../bd-collaboration" }
-bd-context = { version = "^0.5.0", path = "../bd-context" }
+bd-context = { version = "^0.6.0", path = "../bd-context" }
 futures-channel = "=0.3.34"
 wayland-client = "=0.31.15"
 wayland-protocols = { version = "=0.32.13", features = ["client", "staging", "server"] }
